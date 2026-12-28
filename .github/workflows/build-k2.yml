@@ -1,1 +1,85 @@
+name: Build Lean OpenWrt for Phicomm K2
 
+on:
+  workflow_dispatch:
+    inputs:
+      lean_commit:
+        description: 'Lean 源码 commit hash（默认已验证版本）'
+        required: false
+        default: '459a4afee815348081e923eef144f497245c17e4'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k2-firmware-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout build configs
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
+          sudo docker image prune -af || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git wget curl unzip python3 perl \
+            rsync gawk flex bison libncurses-dev libssl-dev zlib1g-dev gettext \
+            libxml-parser-perl ca-certificates
+          sudo update-alternatives --set awk /usr/bin/gawk
+          awk --version | head -1
+
+      - name: Cache downloaded source tarballs
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/lede/dl
+          key: lede-dl-${{ hashFiles('build_k2_firmware.sh') }}
+          restore-keys: lede-dl-
+
+      - name: Pin Lean source to verified commit
+        env:
+          LEDE_COMMIT: ${{ inputs.lean_commit }}
+        run: |
+          if [ ! -d "$HOME/lede/.git" ]; then
+            git clone --depth=1 https://github.com/coolsnowwolf/lede.git "$HOME/lede"
+          fi
+          cd "$HOME/lede"
+          if ! git fetch --depth=1 origin "$LEDE_COMMIT"; then
+            git fetch --unshallow origin || git fetch --depth=300 origin
+          fi
+          git checkout "$LEDE_COMMIT"
+          git log -1 --format='Lean commit: %H (%ci) %s'
+
+      - name: Build firmware
+        run: bash build_k2_firmware.sh 2>&1 | tee build_k2.log
+
+      - name: Collect outputs
+        if: always()
+        run: |
+          mkdir -p artifacts
+          cp -f build_k2.log artifacts/ || true
+          cp -f "$HOME/lede/bin/targets/ramips/mt7620/"*phicomm_k2-v22.4-squashfs-sysupgrade.bin artifacts/ 2>/dev/null || true
+          if compgen -G "artifacts/*sysupgrade.bin" >/dev/null; then
+            (cd artifacts && sha256sum *sysupgrade.bin > SHA256SUMS.txt && stat -c '%n %s bytes' *sysupgrade.bin)
+          fi
+          ls -lh artifacts/
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k2-firmware-${{ github.run_number }}
+          path: artifacts/
+          retention-days: 30
+          if-no-files-found: warn
+          compression-level: 0
