@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# Phicomm PSG1218 rev.A (phicomm,psg1218a) - Lean R24 自编译辅助脚本
+# 适用环境: Debian/Ubuntu 22.04+, 普通用户 + 免密 sudo, 磁盘 >= 30GB
+# 用法: bash build_k2_firmware.sh
+
+set -euo pipefail
+
+WORKDIR="${HOME}/lede"
+IMAGE_SIZE_LIMIT=8069392   # mtd3 firmware = 0x7b0000 = 7872k
+
+echo "==> [0/6] 环境检查"
+if [ ! -f /etc/os-release ]; then echo "需要 Linux 环境"; exit 1; fi
+. /etc/os-release
+echo "    OS: ${PRETTY_NAME}"
+echo "    磁盘可用: $(df -h "${HOME}" | awk 'NR==2{print $4}')"
+[ -d "${WORKDIR}/.git" ] && git -C "${WORKDIR}" log -1 --format='    Lean commit: %H (%ci)'
+command -v git make gcc g++ python3 perl unzip wget curl rsync gawk >/dev/null || {
+  echo "缺少基础编译工具, 先执行: sudo apt update && sudo apt install -y build-essential git wget curl unzip python3 perl rsync gawk libncurses-dev gawk flex bison openssl libssl-dev zlib1g-dev"
+  exit 1
+}
+[ "$(readlink -f "$(command -v awk)")" = "/usr/bin/gawk" ] || {
+  echo "默认 awk 不是 GNU awk, 请执行: sudo apt install -y gawk && sudo update-alternatives --set awk /usr/bin/gawk"
+  exit 1
+}
+# 如访问 GitHub 需代理, 在此取消注释并修改
+# export http_proxy="http://127.0.0.1:7890"
+# export https_proxy="http://127.0.0.1:7890"
+
+echo "==> [1/6] 获取 Lean 源码"
+if [ ! -d "${WORKDIR}/.git" ]; then
+  git clone --depth=1 https://github.com/coolsnowwolf/lede.git "${WORKDIR}"
+else
+  echo "    已存在 ${WORKDIR}, 跳过 clone"
+fi
+cd "${WORKDIR}"
+
+# Lean 在 include/target.mk 的 DEFAULT_PACKAGES 中强制绑定 libustream-openssl,
+# 每个设备符号都会 select DEFAULT_libustream-openssl 从而拉回整套 libopenssl;
+# 改为 mbedTLS 变体才能彻底去掉 OpenSSL (平替 WPA3-SAE/WPA2/uclient-fetch)
+sed -i 's/^	libustream-openssl \\/	libustream-mbedtls \\/' include/target.mk
+
+# Lean 的 DEFAULT_PACKAGES.router 默认塞入 ssr-plus/DDNS/UPnP/curl/ip-full/ipset/turboacc 等,
+# 这些包被每个设备符号 select DEFAULT_*, 仅改 .config 关不掉, 必须裁剪该变量本身
+python3 - <<'PY'
+p = 'include/target.mk'
+s = open(p).read()
+i = s.index('DEFAULT_PACKAGES.router:=')
+j = s.index('\n\n', i)
+if 'luci-app-ssr-plus' in s[i:j]:
+    slim = ('DEFAULT_PACKAGES.router:=\\\n'
+            '\tdnsmasq-full firewall4 nftables-json ppp ppp-mod-pppoe odhcp6c odhcpd-ipv6only \\\n'
+            '\tblock-mount coremark kmod-tun \\\n'
+            '\tdefault-settings luci luci-proto-ipv6 ca-certificates \\\n'
+            '\tluci-app-autoreboot luci-app-arpbind luci-app-filetransfer luci-app-nlbwmon luci-app-wol')
+    open(p, 'w').write(s[:i] + slim + s[j:])
+    print('    已裁剪 DEFAULT_PACKAGES.router')
+PY
+
+echo "==> [2/6] 更新 feeds"
+./scripts/feeds update -a
+./scripts/feeds install -a >/dev/null
+
+echo "==> [3/6] 生成 K2 目标 .config 并按最终清单修改"
+# 关键: 必须以最小目标配置起步, 不能直接用 make defconfig(默认会落到 x86_64)
+printf 'CONFIG_TARGET_ramips=y\nCONFIG_TARGET_ramips_mt7620=y\nCONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4=y\n' > .config
+make defconfig >/dev/null
+
+set_cfg() {
+  local key="$1" val="$2"
+  if [ "${val}" = "n" ]; then
+    if grep -q "^${key}=" .config; then
+      sed -i "s/^${key}=.*/# ${key} is not set/" .config
+    fi
+  elif [ "${val}" = "y" ] || [ "${val}" = "m" ]; then
+    if grep -q "^${key}=" .config; then
+      sed -i "s/^${key}=.*/${key}=${val}/" .config
+    elif grep -q "^# ${key} is not set" .config; then
+      sed -i "s/^# ${key} is not set/${key}=${val}/" .config
+    else
+      echo "    [警告] .config 中未找到 ${key}, 请在 make menuconfig 中手动核对" >&2
+    fi
+  fi
+}
+
+# 必须取消的默认强制包 (CONFIG_DEFAULT_* 会无视 CONFIG_PACKAGE_* 的禁用而拉回依赖)
+for k in \
+  CONFIG_DEFAULT_curl \
+  CONFIG_DEFAULT_ddns-scripts_aliyun \
+  CONFIG_DEFAULT_ddns-scripts_dnspod \
+  CONFIG_DEFAULT_ip-full \
+  CONFIG_DEFAULT_ipset \
+  CONFIG_DEFAULT_ip6tables \
+  CONFIG_DEFAULT_iptables-mod-extra \
+  CONFIG_DEFAULT_iptables-mod-tproxy \
+  CONFIG_DEFAULT_kmod-ipt-nat6 \
+  CONFIG_DEFAULT_kmod-ipt-raw \
+  CONFIG_DEFAULT_kmod-nf-nathelper \
+  CONFIG_DEFAULT_kmod-nf-nathelper-extra \
+  CONFIG_DEFAULT_kmod-sched-bpf \
+  CONFIG_DEFAULT_kmod-sched-core \
+  CONFIG_DEFAULT_kmod-veth \
+  CONFIG_DEFAULT_kmod-xdp-sockets-diag \
+  CONFIG_DEFAULT_libustream-openssl \
+  CONFIG_DEFAULT_luci-app-accesscontrol \
+  CONFIG_DEFAULT_luci-app-design-config \
+  CONFIG_DEFAULT_luci-app-ddns \
+  CONFIG_DEFAULT_luci-app-ssr-plus \
+  CONFIG_DEFAULT_luci-app-turboacc \
+  CONFIG_DEFAULT_luci-app-upnp \
+  CONFIG_DEFAULT_luci-app-vlmcsd \
+  CONFIG_DEFAULT_luci-app-vsftpd \
+  CONFIG_DEFAULT_luci-theme-design
+do
+  set_cfg "$k" n
+done
+
+# 必须取消 (OpenSSL/wget 系、冗余主题、未用插件、iptables 后端/QoS/IPSet 默认不编)
+for k in \
+  CONFIG_PACKAGE_wget \
+  CONFIG_PACKAGE_wget-ssl \
+  CONFIG_PACKAGE_libopenssl \
+  CONFIG_LIBCURL_OPENSSL \
+  CONFIG_PACKAGE_libopenssl-conf \
+  CONFIG_PACKAGE_libopenssl-devcrypto \
+  CONFIG_PACKAGE_libopenssl-legacy \
+  CONFIG_PACKAGE_openssl-util \
+  CONFIG_PACKAGE_kmod-cryptodev \
+  CONFIG_PACKAGE_apk-openssl \
+  CONFIG_PACKAGE_libustream-openssl \
+  CONFIG_PACKAGE_luci-lib-nixio_openssl \
+  CONFIG_PACKAGE_wpad-openssl \
+  CONFIG_PACKAGE_wpad-basic-openssl \
+  CONFIG_PACKAGE_luci-ssl-openssl \
+  CONFIG_PACKAGE_luci-theme-netgear \
+  CONFIG_PACKAGE_luci-theme-design \
+  CONFIG_PACKAGE_ip-full \
+  CONFIG_PACKAGE_pdnsd-alt \
+  CONFIG_PACKAGE_ddns-scripts \
+  CONFIG_PACKAGE_ddns-scripts-services \
+  CONFIG_PACKAGE_ddns-scripts_aliyun \
+  CONFIG_PACKAGE_ddns-scripts_dnspod \
+  CONFIG_PACKAGE_luci-app-splash \
+  CONFIG_PACKAGE_luci-app-ramfree \
+  CONFIG_PACKAGE_luci-app-upnp \
+  CONFIG_PACKAGE_miniupnpd \
+  CONFIG_PACKAGE_luci-app-ssr-plus \
+  CONFIG_PACKAGE_luci-app-turboacc \
+  CONFIG_PACKAGE_luci-app-ddns \
+  CONFIG_PACKAGE_luci-app-vlmcsd \
+  CONFIG_PACKAGE_luci-app-vsftpd \
+  CONFIG_PACKAGE_luci-app-design-config \
+  CONFIG_PACKAGE_luci-app-accesscontrol \
+  CONFIG_PACKAGE_luci-app-oui \
+  CONFIG_PACKAGE_tc-full \
+  CONFIG_PACKAGE_tc-tiny \
+  CONFIG_PACKAGE_tc-bpf \
+  CONFIG_PACKAGE_kmod-sched \
+  CONFIG_PACKAGE_kmod-sched-core \
+  CONFIG_PACKAGE_ipset \
+  CONFIG_PACKAGE_libipset \
+  CONFIG_PACKAGE_dnsmasq_full_ipset \
+  CONFIG_PACKAGE_kmod-ipt-ipset \
+  CONFIG_PACKAGE_iptables-mod-ipopt \
+  CONFIG_PACKAGE_kmod-ipt-offload \
+  CONFIG_PACKAGE_iptables-mod-fullconenat \
+  CONFIG_PACKAGE_kmod-ipt-fullconenat
+do
+  set_cfg "$k" n
+done
+
+# 必须勾选 (mbedTLS 平替 + 基础)
+for k in \
+  CONFIG_PACKAGE_libmbedtls \
+  CONFIG_PACKAGE_libustream-mbedtls \
+  CONFIG_PACKAGE_apk-mbedtls \
+  CONFIG_LIBCURL_MBEDTLS \
+  CONFIG_PACKAGE_luci-lib-nixio_notls \
+  CONFIG_PACKAGE_wpad-basic-mbedtls \
+  CONFIG_PACKAGE_uclient-fetch \
+  CONFIG_PACKAGE_luci-theme-bootstrap \
+  CONFIG_PACKAGE_ip-tiny \
+  CONFIG_PACKAGE_ca-bundle \
+  CONFIG_PACKAGE_kmod-nft-offload \
+  CONFIG_PACKAGE_kmod-nft-fullcone
+do
+  set_cfg "$k" y
+done
+
+# 保留的 LuCI 应用与功能包
+for k in \
+  CONFIG_PACKAGE_luci \
+  CONFIG_PACKAGE_luci-app-firewall \
+  CONFIG_PACKAGE_luci-app-zerotier \
+  CONFIG_PACKAGE_zerotier \
+  CONFIG_PACKAGE_wireguard-tools \
+  CONFIG_PACKAGE_kmod-wireguard \
+  CONFIG_PACKAGE_luci-proto-wireguard \
+  CONFIG_PACKAGE_kmod-tcp-bbr \
+  CONFIG_PACKAGE_luci-app-nlbwmon \
+  CONFIG_PACKAGE_nlbwmon \
+  CONFIG_PACKAGE_luci-app-wol \
+  CONFIG_PACKAGE_etherwake \
+  CONFIG_PACKAGE_luci-app-filetransfer \
+  CONFIG_PACKAGE_luci-app-arpbind \
+  CONFIG_PACKAGE_luci-app-autoreboot \
+  CONFIG_PACKAGE_coremark \
+  CONFIG_PACKAGE_luci-i18n-base-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-firewall-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-zerotier-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-wol-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-filetransfer-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-arpbind-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn
+do
+  set_cfg "$k" y
+done
+
+# 先解析一次依赖, 让新增应用对应的语言包符号出现
+make defconfig >/dev/null
+
+# 只保留已选应用的简体中文语言包, 清理其余默认 i18n
+KEEP_I18N='base|firewall|zerotier|nlbwmon|wol|filetransfer|arpbind|autoreboot'
+for line in $(grep -oE '^CONFIG_PACKAGE_luci-i18n-[a-z0-9-]+-zh-cn=y' .config); do
+  key="${line%%=*}"
+  if ! echo "${key}" | grep -Eq "luci-i18n-(${KEEP_I18N})-zh-cn"; then
+    set_cfg "${key}" n
+  fi
+done
+
+# 用 defconfig 解析依赖并消除配置不同步 (olddefconfig 在 OpenWrt 中不可用)
+make defconfig >/dev/null
+
+echo "    配置核对:"
+for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
+  grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || echo "      [!] ${k} 未生效" >&2
+done
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset; do
+  grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || echo "      [!] ${k} 仍在配置中" >&2
+done
+
+echo "==> [4/6] 下载源码包"
+for attempt in 1 2 3; do
+  make download -j4 && break
+  echo "    下载失败 (第 ${attempt} 次), 重试..."
+  [ "${attempt}" -eq 3 ] && exit 1
+done
+
+echo "==> [5/6] 编译 (2 核 4G 机器单线程更稳; 中断后可直接重跑断点续编)"
+make V=s -j1
+
+echo "==> [6/6] 校验镜像大小"
+IMG=$(ls -1 bin/targets/ramips/mt7620/*phicomm_k2-v22.4-squashfs-sysupgrade.bin 2>/dev/null | head -1)
+if [ -z "${IMG}" ]; then
+  echo "未生成 sysupgrade 镜像, 多半是超出 IMAGE_SIZE 限制, 需继续裁减包后重编" >&2
+  exit 1
+fi
+SIZE=$(stat -c %s "${IMG}")
+echo "    镜像: ${IMG}"
+echo "    大小: ${SIZE} 字节 / 上限 ${IMAGE_SIZE_LIMIT} 字节 / 余量 $((IMAGE_SIZE_LIMIT - SIZE)) 字节"
+if [ "${SIZE}" -gt "${IMAGE_SIZE_LIMIT}" ]; then
+  echo "    [失败] 超过分区上限, 不能刷入; 请回 menuconfig 裁减后重编" >&2
+  exit 1
+fi
+echo "    [通过] 可以刷入。刷机前务必备份 /etc/config/zero 与 /etc/config, 并准备 TTL 救砖"
