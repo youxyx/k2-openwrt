@@ -46,12 +46,12 @@ p = 'include/target.mk'
 s = open(p).read()
 i = s.index('DEFAULT_PACKAGES.router:=')
 j = s.index('\n\n', i)
-if 'luci-app-ssr-plus' in s[i:j]:
+if 'luci-app-ssr-plus' in s[i:j] or 'luci-app-nlbwmon' in s[i:j]:
     slim = ('DEFAULT_PACKAGES.router:=\\\n'
-            '\tdnsmasq-full firewall4 nftables-json ppp ppp-mod-pppoe odhcp6c odhcpd-ipv6only \\\n'
+            '\tdnsmasq-full firewall4 nftables-json odhcp6c odhcpd-ipv6only \\\n'
             '\tblock-mount coremark kmod-tun \\\n'
-            '\tdefault-settings luci luci-proto-ipv6 ca-certificates \\\n'
-            '\tluci-app-autoreboot luci-app-arpbind luci-app-filetransfer luci-app-nlbwmon luci-app-wol')
+            '\tdefault-settings luci luci-proto-ipv6 ca-bundle \\\n'
+            '\tluci-app-autoreboot luci-app-arpbind luci-app-filetransfer luci-app-wol')
     open(p, 'w').write(s[:i] + slim + s[j:])
     print('    已裁剪 DEFAULT_PACKAGES.router')
 PY
@@ -59,6 +59,9 @@ PY
 echo "==> [2/6] 更新 feeds"
 ./scripts/feeds update -a
 ./scripts/feeds install -a >/dev/null
+
+# luci-mod-admin-full 默认强拉 luci-app-oui(仅 MAC 厂商识别), 8M Flash 下裁掉以腾空间
+sed -i 's/ +luci-app-oui//' feeds/luci/modules/luci-mod-admin-full/Makefile
 
 echo "==> [3/6] 生成 K2 目标 .config 并按最终清单修改"
 # 关键: 必须以最小目标配置起步, 不能直接用 make defconfig(默认会落到 x86_64)
@@ -109,7 +112,11 @@ for k in \
   CONFIG_DEFAULT_luci-app-upnp \
   CONFIG_DEFAULT_luci-app-vlmcsd \
   CONFIG_DEFAULT_luci-app-vsftpd \
-  CONFIG_DEFAULT_luci-theme-design
+  CONFIG_DEFAULT_luci-app-nlbwmon \
+  CONFIG_DEFAULT_luci-theme-design \
+  CONFIG_DEFAULT_ca-certificates \
+  CONFIG_DEFAULT_ppp \
+  CONFIG_DEFAULT_ppp-mod-pppoe
 do
   set_cfg "$k" n
 done
@@ -163,7 +170,20 @@ for k in \
   CONFIG_PACKAGE_iptables-mod-ipopt \
   CONFIG_PACKAGE_kmod-ipt-offload \
   CONFIG_PACKAGE_iptables-mod-fullconenat \
-  CONFIG_PACKAGE_kmod-ipt-fullconenat
+  CONFIG_PACKAGE_kmod-ipt-fullconenat \
+  CONFIG_PACKAGE_luci-app-nlbwmon \
+  CONFIG_PACKAGE_nlbwmon \
+  CONFIG_PACKAGE_luci-app-oui \
+  CONFIG_PACKAGE_ca-certificates \
+  CONFIG_PACKAGE_ppp \
+  CONFIG_PACKAGE_ppp-mod-pppoe \
+  CONFIG_PACKAGE_luci-proto-ppp \
+  CONFIG_PACKAGE_kmod-ppp \
+  CONFIG_PACKAGE_kmod-pppoe \
+  CONFIG_PACKAGE_kmod-pppox \
+  CONFIG_PACKAGE_kmod-tcp-bbr \
+  CONFIG_PACKAGE_luci-app-package-manager \
+  CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn
 do
   set_cfg "$k" n
 done
@@ -195,9 +215,6 @@ for k in \
   CONFIG_PACKAGE_wireguard-tools \
   CONFIG_PACKAGE_kmod-wireguard \
   CONFIG_PACKAGE_luci-proto-wireguard \
-  CONFIG_PACKAGE_kmod-tcp-bbr \
-  CONFIG_PACKAGE_luci-app-nlbwmon \
-  CONFIG_PACKAGE_nlbwmon \
   CONFIG_PACKAGE_luci-app-wol \
   CONFIG_PACKAGE_etherwake \
   CONFIG_PACKAGE_luci-app-filetransfer \
@@ -207,7 +224,6 @@ for k in \
   CONFIG_PACKAGE_luci-i18n-base-zh-cn \
   CONFIG_PACKAGE_luci-i18n-firewall-zh-cn \
   CONFIG_PACKAGE_luci-i18n-zerotier-zh-cn \
-  CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn \
   CONFIG_PACKAGE_luci-i18n-wol-zh-cn \
   CONFIG_PACKAGE_luci-i18n-filetransfer-zh-cn \
   CONFIG_PACKAGE_luci-i18n-arpbind-zh-cn \
@@ -220,7 +236,7 @@ done
 make defconfig >/dev/null
 
 # 只保留已选应用的简体中文语言包, 清理其余默认 i18n
-KEEP_I18N='base|firewall|zerotier|nlbwmon|wol|filetransfer|arpbind|autoreboot'
+KEEP_I18N='base|firewall|zerotier|wol|filetransfer|arpbind|autoreboot'
 for line in $(grep -oE '^CONFIG_PACKAGE_luci-i18n-[a-z0-9-]+-zh-cn=y' .config); do
   key="${line%%=*}"
   if ! echo "${key}" | grep -Eq "luci-i18n-(${KEEP_I18N})-zh-cn"; then
@@ -230,6 +246,9 @@ done
 
 # 用 defconfig 解析依赖并消除配置不同步 (olddefconfig 在 OpenWrt 中不可用)
 make defconfig >/dev/null
+
+# 8M Flash 官方 SMALL_FLASH 默认值: 1024KiB squashfs 块显著提升 xz 压缩率, 无损
+sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024/' .config
 
 echo "    配置核对:"
 for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
