@@ -104,5 +104,5 @@ jobs:
           gh release create "$TAG" \
             "$BIN" artifacts/SHA256SUMS.txt \
             --title "Phicomm K2 / PSG1218 rev.A — Lean 25.12.7 (run ${{ github.run_number }})" \
-            --notes "Lean commit 459a4afe, 内核 6.18.71; 含 ZeroTier 1.16.2 + WireGuard, wpad-mini(仅 WPA2-PSK)。刷机: sysupgrade -n, 无线加密设 psk2, 刷前备份 /etc/config 与 /etc/config/zero。" \
+            --notes "Lean commit 459a4afe, 内核 6.18.71; 含 ZeroTier 1.16.2 + WireGuard + ip-tiny, hostapd-basic-mbedtls(WPA2-PSK / WPA3-SAE sae-mixed / 11r / 11w / OWE)。刷机: sysupgrade -n, 无线可沿用 sae-mixed 或 psk2, 刷前备份 /etc/config 与 /etc/config/zero。" \
             --target "${{ github.sha }}"
