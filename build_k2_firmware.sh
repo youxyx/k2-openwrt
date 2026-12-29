@@ -199,7 +199,9 @@ for k in \
   CONFIG_PACKAGE_kmod-pppox \
   CONFIG_PACKAGE_kmod-tcp-bbr \
   CONFIG_PACKAGE_luci-app-package-manager \
-  CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn
+  CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn \
+  CONFIG_PACKAGE_procd-seccomp \
+  CONFIG_PACKAGE_procd-ujail
 do
   set_cfg "$k" n
 done
@@ -270,7 +272,7 @@ echo "    配置核对:"
 for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
   grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || echo "      [!] ${k} 未生效" >&2
 done
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset; do
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail; do
   grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || echo "      [!] ${k} 仍在配置中" >&2
 done
 
@@ -297,4 +299,27 @@ if [ "${SIZE}" -gt "${IMAGE_SIZE_LIMIT}" ]; then
   echo "    [失败] 超过分区上限, 不能刷入; 请回 menuconfig 裁减后重编" >&2
   exit 1
 fi
+
+# 内核 jffs2 要求分区 >= 4 个 erase block (4 * 64KiB = 256KiB), 否则 mount_root
+# 报 "Too few erase blocks" 并退回 tmpfs overlay, 导致重启丢配置。
+# 按 squashfs 实际结束位置推算 rootfs_data 大小并强制校验。
+ROOT_SQFS=$(ls -1 build_dir/target-*/linux-ramips_mt7620/root.squashfs 2>/dev/null | head -1)
+python3 - "${IMG}" "${ROOT_SQFS}" <<'PY'
+import os, sys
+img, sqfs = sys.argv[1], sys.argv[2]
+data = open(img, 'rb').read()
+pos = data.find(b'hsqs')
+if pos < 0 or not sqfs or not os.path.exists(sqfs):
+    print('    [警告] 未能定位 squashfs, 跳过 rootfs_data 校验')
+    sys.exit(0)
+end = pos + os.path.getsize(sqfs)
+start = (end + 0xFFFF) // 0x10000 * 0x10000
+rfs_data = 0x7B0000 - start
+blocks = rfs_data // 0x10000
+print(f'    squashfs 结束={end} (0x{end:x}), rootfs_data 起始=0x{start:x}, 大小={rfs_data} B ({blocks} 个 erase block)')
+if blocks < 4:
+    print(f'    [失败] jffs2 至少需要 4 个 erase block, 当前仅 {blocks} 个, 需再裁 {4*0x10000 - rfs_data} B' , file=sys.stderr)
+    sys.exit(1)
+print('    [通过] rootfs_data >= 4 erase block, jffs2 overlay 可正常挂载并持久保存配置')
+PY
 echo "    [通过] 可以刷入。刷机前务必备份 /etc/config/zero 与 /etc/config, 并准备 TTL 救砖"
