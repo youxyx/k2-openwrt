@@ -272,8 +272,8 @@ for attempt in 1 2 3; do
   [ "${attempt}" -eq 3 ] && exit 1
 done
 
-echo "==> [5/6] 编译 (2 核 4G 机器单线程更稳; 中断后可直接重跑断点续编)"
-make V=s -j1
+echo "==> [5/6] 编译 (GitHub ubuntu-latest 4 核并行; 低配本地机可改为 -j1; 中断后可直接重跑断点续编)"
+make V=s -j4
 
 echo "==> [6/6] 校验镜像大小"
 IMG=$(ls -1 bin/targets/ramips/mt7620/*phicomm_k2-v22.4-squashfs-sysupgrade.bin 2>/dev/null | head -1)
