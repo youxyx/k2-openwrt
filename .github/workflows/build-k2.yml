@@ -7,6 +7,10 @@ on:
         description: 'Lean 源码 commit hash（默认已验证版本）'
         required: false
         default: '459a4afee815348081e923eef144f497245c17e4'
+      publish_release:
+        description: '是否自动发布 Release（默认不发布，待实机验证通过后再手动发）'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -95,7 +99,7 @@ jobs:
           compression-level: 0
 
       - name: Publish GitHub Release
-        if: success()
+        if: success() && inputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
