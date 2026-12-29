@@ -34,11 +34,12 @@ else
 fi
 cd "${WORKDIR}"
 
-# mt7620 默认无线守护进程为 wpad-basic-mbedtls (含 WPA3-SAE, 体积偏大),
-# 8M Flash 方案改为 hostapd-mini (仅 AP 端 WPA2-PSK, 去掉用不到的 wpa_supplicant 客户端,
-# 实测较 wpad-mini 再省 106056 B 压缩空间, 使 rootfs_data 达到 128KB 可挂载 jffs2 持久保存配置),
-# 从源头替换避免 DEFAULT_PACKAGES 拉回; 刷机后须把无线加密由 sae-mixed 改为 psk2
-sed -i 's/wpad-basic-mbedtls/hostapd-mini/g' target/linux/ramips/mt7620/target.mk
+# mt7620 默认无线守护进程为 wpad-basic-mbedtls (含 wpa_supplicant 客户端, 体积偏大),
+# 8M Flash 改为 hostapd-basic-mbedtls: 仅 AP 端, 但完整支持 WPA2-PSK / WPA3-SAE
+# (sae-mixed) / 802.11r / 802.11w / OWE, 去掉纯 AP 用不到的 wpa_supplicant 客户端与
+# 802.1x/RADIUS; 相对 hostapd-mini 仅小幅增加, 以裁掉 block-mount(K2 无 USB 口)
+# 腾出的空间抵补, 既恢复 WPA3 无线能力, 又保住 128KB rootfs_data 与 WireGuard 依赖的 ip-tiny
+sed -i 's/wpad-basic-mbedtls/hostapd-basic-mbedtls/g' target/linux/ramips/mt7620/target.mk
 
 # Lean 在 include/target.mk 的 DEFAULT_PACKAGES 中强制绑定 libustream-openssl,
 # 每个设备符号都会 select DEFAULT_libustream-openssl 从而拉回整套 libopenssl;
@@ -55,7 +56,7 @@ j = s.index('\n\n', i)
 if 'luci-app-ssr-plus' in s[i:j] or 'luci-app-nlbwmon' in s[i:j]:
     slim = ('DEFAULT_PACKAGES.router:=\\\n'
             '\tdnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only \\\n'
-            '\tblock-mount coremark kmod-tun \\\n'
+            '\tcoremark kmod-tun \\\n'
             '\tdefault-settings luci luci-proto-ipv6 \\\n'
             '\tluci-app-autoreboot luci-app-arpbind luci-app-filetransfer luci-app-wol')
     open(p, 'w').write(s[:i] + slim + s[j:])
@@ -123,7 +124,6 @@ for k in \
   CONFIG_DEFAULT_ca-certificates \
   CONFIG_DEFAULT_ca-bundle \
   CONFIG_DEFAULT_dnsmasq-full \
-  CONFIG_DEFAULT_wpad-basic-mbedtls \
   CONFIG_DEFAULT_ppp \
   CONFIG_DEFAULT_ppp-mod-pppoe
 do
@@ -147,6 +147,10 @@ for k in \
   CONFIG_PACKAGE_wpad-openssl \
   CONFIG_PACKAGE_wpad-basic-openssl \
   CONFIG_PACKAGE_wpad-basic-mbedtls \
+  CONFIG_PACKAGE_wpad-mbedtls \
+  CONFIG_PACKAGE_wpad-mini \
+  CONFIG_PACKAGE_hostapd-mini \
+  CONFIG_PACKAGE_block-mount \
   CONFIG_PACKAGE_luci-ssl-openssl \
   CONFIG_PACKAGE_luci-theme-netgear \
   CONFIG_PACKAGE_luci-theme-design \
@@ -207,7 +211,7 @@ for k in \
   CONFIG_PACKAGE_apk-mbedtls \
   CONFIG_LIBCURL_MBEDTLS \
   CONFIG_PACKAGE_luci-lib-nixio_notls \
-  CONFIG_PACKAGE_hostapd-mini \
+  CONFIG_PACKAGE_hostapd-basic-mbedtls \
   CONFIG_PACKAGE_uclient-fetch \
   CONFIG_PACKAGE_luci-theme-bootstrap \
   CONFIG_PACKAGE_ip-tiny \
@@ -263,10 +267,10 @@ make defconfig >/dev/null
 sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024/' .config
 
 echo "    配置核对:"
-for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
+for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
   grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || echo "      [!] ${k} 未生效" >&2
 done
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset; do
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset; do
   grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || echo "      [!] ${k} 仍在配置中" >&2
 done
 
