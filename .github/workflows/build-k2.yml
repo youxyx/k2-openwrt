@@ -51,7 +51,16 @@ jobs:
           LEDE_COMMIT: ${{ inputs.lean_commit }}
         run: |
           if [ ! -d "$HOME/lede/.git" ]; then
+            # dl 缓存恢复会先创建非空 $HOME/lede 目录, clone 前须临时挪走再放回
+            if [ -d "$HOME/lede/dl" ]; then
+              mv "$HOME/lede/dl" "$HOME/lede-dl-cache"
+              rm -rf "$HOME/lede"
+            fi
             git clone --depth=1 https://github.com/coolsnowwolf/lede.git "$HOME/lede"
+            if [ -d "$HOME/lede-dl-cache" ]; then
+              rm -rf "$HOME/lede/dl"
+              mv "$HOME/lede-dl-cache" "$HOME/lede/dl"
+            fi
           fi
           cd "$HOME/lede"
           if ! git fetch --depth=1 origin "$LEDE_COMMIT"; then
