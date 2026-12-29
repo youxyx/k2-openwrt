@@ -55,14 +55,14 @@ p = 'include/target.mk'
 s = open(p).read()
 i = s.index('DEFAULT_PACKAGES.router:=')
 j = s.index('\n\n', i)
-if 'luci-app-ssr-plus' in s[i:j] or 'luci-app-nlbwmon' in s[i:j]:
-    slim = ('DEFAULT_PACKAGES.router:=\\\n'
-            '\tdnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only \\\n'
-            '\tcoremark kmod-tun \\\n'
-            '\tdefault-settings luci luci-proto-ipv6 \\\n'
-            '\tluci-app-autoreboot luci-app-arpbind luci-app-wol')
+slim = ('DEFAULT_PACKAGES.router:=\\\n'
+        '\tdnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only \\\n'
+        '\tcoremark kmod-tun \\\n'
+        '\tdefault-settings luci luci-proto-ipv6 \\\n'
+        '\tluci-app-autoreboot luci-app-arpbind luci-app-wol')
+if s[i:j] != slim:
     open(p, 'w').write(s[:i] + slim + s[j:])
-    print('    已裁剪 DEFAULT_PACKAGES.router')
+    print('    已重写 DEFAULT_PACKAGES.router')
 PY
 
 # 裁 procd-seccomp: Lean 在 CONFIG_SECCOMP=y 时由 DEFAULT_PACKAGES 强制加入, 仅改 .config 无效, 必须注释 target.mk 中该行
@@ -77,6 +77,27 @@ sed -i 's/ +luci-app-oui//' feeds/luci/modules/luci-mod-admin-full/Makefile
 
 # LuCI 默认集合 luci-light 强拉 luci-theme-bootstrap, 改为卡片式 luci-theme-material
 sed -i 's/+luci-theme-bootstrap/+luci-theme-material/' feeds/luci/collections/luci-light/Makefile
+
+# luci-lib-nixio 的 TLS 选择器默认选 openssl 变体并 select PACKAGE_libopenssl,
+# 即使 luci-lib-nixio 本身未被选中, kconfig 兜底默认仍会拉回整套 libopenssl(+1.5MB);
+# 直接把默认值改成 notls, 彻底断掉 openssl 回来的路
+sed -i 's/default PACKAGE_luci-lib-nixio_openssl/default PACKAGE_luci-lib-nixio_notls/' feeds/luci/libs/luci-lib-nixio/Makefile
+grep -q 'default PACKAGE_luci-lib-nixio_notls' feeds/luci/libs/luci-lib-nixio/Makefile || { echo "nixio TLS 默认值修改失败"; exit 1; }
+
+# Lean 的 default-settings 无故强依赖 luci-compat(只为安装一个 .lmo 翻译文件),
+# 会拉回整条 Lua 栈: luci-compat -> luci-lua-runtime -> luci-lib-nixio(默认选 openssl 变体)
+# -> libopenssl + cryptodev, 凭空多出 ~1.5MB; 该包实际只需 shell 脚本, 去掉此依赖
+sed -i 's/ +luci-compat//' package/lean/default-settings/Makefile
+grep -q 'luci-compat' package/lean/default-settings/Makefile && { echo "default-settings 去除 luci-compat 失败"; exit 1; }
+
+# procd-seccomp 不仅被 include/target.mk 的 CONFIG_SECCOMP 分支拉入, base-files 还有
+# +USE_SECCOMP:procd-seccomp, 必须一并去掉才能真正裁掉
+sed -i 's/ +USE_SECCOMP:procd-seccomp//' package/base-files/Makefile
+grep -q 'USE_SECCOMP:procd-seccomp' package/base-files/Makefile && { echo "base-files 去除 procd-seccomp 失败"; exit 1; }
+
+# config/Config-build.in 中 SECCOMP 选项默认 y 且 select PACKAGE_procd-seccomp,
+# 是最后一道强制拉回 procd-seccomp 的依赖; 去掉该 select (保留内核 seccomp 支持)
+sed -i 's/^\([[:space:]]*\)select PACKAGE_procd-seccomp$/\1# select PACKAGE_procd-seccomp (K2 trimmed)/' config/Config-build.in
 
 echo "==> [3/6] 生成 K2 目标 .config 并按最终清单修改"
 # 关键: 必须以最小目标配置起步, 不能直接用 make defconfig(默认会落到 x86_64)
@@ -151,7 +172,6 @@ for k in \
   CONFIG_PACKAGE_kmod-cryptodev \
   CONFIG_PACKAGE_apk-openssl \
   CONFIG_PACKAGE_libustream-openssl \
-  CONFIG_PACKAGE_luci-lib-nixio_openssl \
   CONFIG_PACKAGE_wpad-openssl \
   CONFIG_PACKAGE_wpad-basic-openssl \
   CONFIG_PACKAGE_wpad-basic-mbedtls \
@@ -212,8 +232,14 @@ for k in \
   CONFIG_PACKAGE_luci-compat \
   CONFIG_PACKAGE_luci-lua-runtime \
   CONFIG_PACKAGE_luci-lib-nixio \
-  CONFIG_PACKAGE_luci-lib-nixio_notls \
+  CONFIG_PACKAGE_luci-lib-nixio_openssl \
+  CONFIG_PACKAGE_luci-lib-base \
+  CONFIG_PACKAGE_luci-lib-ip \
+  CONFIG_PACKAGE_luci-lib-jsonc \
+  CONFIG_PACKAGE_liblucihttp-lua \
+  CONFIG_PACKAGE_libubus-lua \
   CONFIG_PACKAGE_liblua \
+  CONFIG_PACKAGE_lua \
   CONFIG_PACKAGE_ucode-mod-lua \
   CONFIG_PACKAGE_procd-seccomp \
   CONFIG_PACKAGE_procd-ujail
@@ -283,12 +309,25 @@ make defconfig >/dev/null
 sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024/' .config
 
 echo "    配置核对:"
+BADCORE=''
 for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark CONFIG_PACKAGE_luci-theme-material CONFIG_PACKAGE_luci-app-package-manager CONFIG_PACKAGE_apk-mbedtls; do
-  grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || { echo "      [!] ${k} 未生效" >&2; }
+  grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || { echo "      [!] ${k} 未生效" >&2; BADCORE="${BADCORE} ${k}"; }
 done
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail; do
-  grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || { echo "      [!] ${k} 仍在配置中" >&2; }
+# 必须裁掉的大户: openssl 系(单 libopenssl 就 ~1.5MB)、Lua 栈、filetransfer、沙箱组件
+# 任何一个仍在 config 里都说明依赖链没断干净(之前 procd-seccomp/luci-compat 就因此反复被拉回),
+# 直接中止, 不再白跑 45 分钟全量编译
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_luci-lua-runtime CONFIG_PACKAGE_luci-lib-nixio CONFIG_PACKAGE_ucode-mod-lua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail; do
+  grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || { echo "      [!] ${k} 仍在配置中" >&2; BADCORE="${BADCORE} ${k}"; }
 done
+if [ -n "${BADCORE}" ]; then
+  echo "    [失败] 配置核对未通过, 先修依赖链再编译:${BADCORE}" >&2
+  exit 1
+fi
+
+if [ "${CONFIG_ONLY:-0}" = "1" ]; then
+  echo "    CONFIG_ONLY=1, 仅生成配置并退出"
+  exit 0
+fi
 
 echo "==> [4/6] 下载源码包"
 for attempt in 1 2 3; do
