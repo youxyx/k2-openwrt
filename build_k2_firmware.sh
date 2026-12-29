@@ -53,9 +53,9 @@ i = s.index('DEFAULT_PACKAGES.router:=')
 j = s.index('\n\n', i)
 if 'luci-app-ssr-plus' in s[i:j] or 'luci-app-nlbwmon' in s[i:j]:
     slim = ('DEFAULT_PACKAGES.router:=\\\n'
-            '\tdnsmasq-full firewall4 nftables-json odhcp6c odhcpd-ipv6only \\\n'
+            '\tdnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only \\\n'
             '\tblock-mount coremark kmod-tun \\\n'
-            '\tdefault-settings luci luci-proto-ipv6 ca-bundle \\\n'
+            '\tdefault-settings luci luci-proto-ipv6 \\\n'
             '\tluci-app-autoreboot luci-app-arpbind luci-app-filetransfer luci-app-wol')
     open(p, 'w').write(s[:i] + slim + s[j:])
     print('    已裁剪 DEFAULT_PACKAGES.router')
@@ -120,6 +120,8 @@ for k in \
   CONFIG_DEFAULT_luci-app-nlbwmon \
   CONFIG_DEFAULT_luci-theme-design \
   CONFIG_DEFAULT_ca-certificates \
+  CONFIG_DEFAULT_ca-bundle \
+  CONFIG_DEFAULT_dnsmasq-full \
   CONFIG_DEFAULT_wpad-basic-mbedtls \
   CONFIG_DEFAULT_ppp \
   CONFIG_DEFAULT_ppp-mod-pppoe
@@ -182,6 +184,8 @@ for k in \
   CONFIG_PACKAGE_nlbwmon \
   CONFIG_PACKAGE_luci-app-oui \
   CONFIG_PACKAGE_ca-certificates \
+  CONFIG_PACKAGE_ca-bundle \
+  CONFIG_PACKAGE_dnsmasq-full \
   CONFIG_PACKAGE_ppp \
   CONFIG_PACKAGE_ppp-mod-pppoe \
   CONFIG_PACKAGE_luci-proto-ppp \
@@ -206,7 +210,7 @@ for k in \
   CONFIG_PACKAGE_uclient-fetch \
   CONFIG_PACKAGE_luci-theme-bootstrap \
   CONFIG_PACKAGE_ip-tiny \
-  CONFIG_PACKAGE_ca-bundle \
+  CONFIG_PACKAGE_dnsmasq \
   CONFIG_PACKAGE_kmod-nft-offload \
   CONFIG_PACKAGE_kmod-nft-fullcone
 do
@@ -258,10 +262,10 @@ make defconfig >/dev/null
 sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024/' .config
 
 echo "    配置核对:"
-for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_wpad-mini CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
+for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_wpad-mini CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
   grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || echo "      [!] ${k} 未生效" >&2
 done
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset; do
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset; do
   grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || echo "      [!] ${k} 仍在配置中" >&2
 done
 
