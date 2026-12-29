@@ -46,8 +46,10 @@ sed -i 's/wpad-basic-mbedtls/hostapd-basic-mbedtls/g' target/linux/ramips/mt7620
 # 改为 mbedTLS 变体才能彻底去掉 OpenSSL (供 apk/libustream 使用; Wi-Fi 加密由 hostapd-mini 提供 WPA2-PSK)
 sed -i 's/^	libustream-openssl \\/	libustream-mbedtls \\/' include/target.mk
 
-# Lean 的 DEFAULT_PACKAGES.router 默认塞入 ssr-plus/DDNS/UPnP/curl/ip-full/ipset/turboacc 等,
+# Lean 在 DEFAULT_PACKAGES.router 默认塞入 ssr-plus/DDNS/UPnP/curl/ip-full/ipset/turboacc 等,
 # 这些包被每个设备符号 select DEFAULT_*, 仅改 .config 关不掉, 必须裁剪该变量本身
+# 同时移除 luci-app-filetransfer: 网页传文件在 256KB overlay 上意义有限, 且它是唯一依赖
+# Lua 运行时的 LuCI 应用, 裁掉它可连带释放 luci-compat/liblua/luci-lua-runtime 等约 190KB
 python3 - <<'PY'
 p = 'include/target.mk'
 s = open(p).read()
@@ -58,10 +60,13 @@ if 'luci-app-ssr-plus' in s[i:j] or 'luci-app-nlbwmon' in s[i:j]:
             '\tdnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only \\\n'
             '\tcoremark kmod-tun \\\n'
             '\tdefault-settings luci luci-proto-ipv6 \\\n'
-            '\tluci-app-autoreboot luci-app-arpbind luci-app-filetransfer luci-app-wol')
+            '\tluci-app-autoreboot luci-app-arpbind luci-app-wol')
     open(p, 'w').write(s[:i] + slim + s[j:])
     print('    已裁剪 DEFAULT_PACKAGES.router')
 PY
+
+# 裁 procd-seccomp: Lean 在 CONFIG_SECCOMP=y 时由 DEFAULT_PACKAGES 强制加入, 仅改 .config 无效, 必须注释 target.mk 中该行
+sed -i 's/^DEFAULT_PACKAGES+=procd-seccomp/# DEFAULT_PACKAGES+=procd-seccomp/' include/target.mk
 
 echo "==> [2/6] 更新 feeds"
 ./scripts/feeds update -a
@@ -69,6 +74,9 @@ echo "==> [2/6] 更新 feeds"
 
 # luci-mod-admin-full 默认强拉 luci-app-oui(仅 MAC 厂商识别), 8M Flash 下裁掉以腾空间
 sed -i 's/ +luci-app-oui//' feeds/luci/modules/luci-mod-admin-full/Makefile
+
+# LuCI 默认集合 luci-light 强拉 luci-theme-bootstrap, 改为卡片式 luci-theme-material
+sed -i 's/+luci-theme-bootstrap/+luci-theme-material/' feeds/luci/collections/luci-light/Makefile
 
 echo "==> [3/6] 生成 K2 目标 .config 并按最终清单修改"
 # 关键: 必须以最小目标配置起步, 不能直接用 make defconfig(默认会落到 x86_64)
@@ -198,8 +206,15 @@ for k in \
   CONFIG_PACKAGE_kmod-pppoe \
   CONFIG_PACKAGE_kmod-pppox \
   CONFIG_PACKAGE_kmod-tcp-bbr \
-  CONFIG_PACKAGE_luci-app-package-manager \
-  CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn \
+  CONFIG_PACKAGE_luci-app-filetransfer \
+  CONFIG_PACKAGE_luci-i18n-filetransfer-zh-cn \
+  CONFIG_PACKAGE_luci-theme-bootstrap \
+  CONFIG_PACKAGE_luci-compat \
+  CONFIG_PACKAGE_luci-lua-runtime \
+  CONFIG_PACKAGE_luci-lib-nixio \
+  CONFIG_PACKAGE_luci-lib-nixio_notls \
+  CONFIG_PACKAGE_liblua \
+  CONFIG_PACKAGE_ucode-mod-lua \
   CONFIG_PACKAGE_procd-seccomp \
   CONFIG_PACKAGE_procd-ujail
 do
@@ -212,10 +227,9 @@ for k in \
   CONFIG_PACKAGE_libustream-mbedtls \
   CONFIG_PACKAGE_apk-mbedtls \
   CONFIG_LIBCURL_MBEDTLS \
-  CONFIG_PACKAGE_luci-lib-nixio_notls \
   CONFIG_PACKAGE_hostapd-basic-mbedtls \
   CONFIG_PACKAGE_uclient-fetch \
-  CONFIG_PACKAGE_luci-theme-bootstrap \
+  CONFIG_PACKAGE_luci-theme-material \
   CONFIG_PACKAGE_ip-tiny \
   CONFIG_PACKAGE_dnsmasq \
   CONFIG_PACKAGE_kmod-nft-offload \
@@ -235,7 +249,7 @@ for k in \
   CONFIG_PACKAGE_luci-proto-wireguard \
   CONFIG_PACKAGE_luci-app-wol \
   CONFIG_PACKAGE_etherwake \
-  CONFIG_PACKAGE_luci-app-filetransfer \
+  CONFIG_PACKAGE_luci-app-package-manager \
   CONFIG_PACKAGE_luci-app-arpbind \
   CONFIG_PACKAGE_luci-app-autoreboot \
   CONFIG_PACKAGE_coremark \
@@ -243,7 +257,7 @@ for k in \
   CONFIG_PACKAGE_luci-i18n-firewall-zh-cn \
   CONFIG_PACKAGE_luci-i18n-zerotier-zh-cn \
   CONFIG_PACKAGE_luci-i18n-wol-zh-cn \
-  CONFIG_PACKAGE_luci-i18n-filetransfer-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn \
   CONFIG_PACKAGE_luci-i18n-arpbind-zh-cn \
   CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn
 do
@@ -254,7 +268,7 @@ done
 make defconfig >/dev/null
 
 # 只保留已选应用的简体中文语言包, 清理其余默认 i18n
-KEEP_I18N='base|firewall|zerotier|wol|filetransfer|arpbind|autoreboot'
+KEEP_I18N='base|firewall|zerotier|wol|arpbind|autoreboot|package-manager'
 for line in $(grep -oE '^CONFIG_PACKAGE_luci-i18n-[a-z0-9-]+-zh-cn=y' .config); do
   key="${line%%=*}"
   if ! echo "${key}" | grep -Eq "luci-i18n-(${KEEP_I18N})-zh-cn"; then
@@ -269,11 +283,11 @@ make defconfig >/dev/null
 sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024/' .config
 
 echo "    配置核对:"
-for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
-  grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || echo "      [!] ${k} 未生效" >&2
+for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark CONFIG_PACKAGE_luci-theme-material CONFIG_PACKAGE_luci-app-package-manager CONFIG_PACKAGE_apk-mbedtls; do
+  grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || { echo "      [!] ${k} 未生效" >&2; }
 done
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail; do
-  grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || echo "      [!] ${k} 仍在配置中" >&2
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail; do
+  grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || { echo "      [!] ${k} 仍在配置中" >&2; }
 done
 
 echo "==> [4/6] 下载源码包"
