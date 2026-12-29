@@ -34,9 +34,14 @@ else
 fi
 cd "${WORKDIR}"
 
+# mt7620 默认无线守护进程为 wpad-basic-mbedtls (含 WPA3-SAE, 体积偏大),
+# 8M Flash 方案改为 wpad-mini (仅 WPA2-PSK), 从源头替换避免 DEFAULT_PACKAGES 拉回;
+# 刷机后须把无线加密由 sae-mixed 改为 psk2
+sed -i 's/wpad-basic-mbedtls/wpad-mini/g' target/linux/ramips/mt7620/target.mk
+
 # Lean 在 include/target.mk 的 DEFAULT_PACKAGES 中强制绑定 libustream-openssl,
 # 每个设备符号都会 select DEFAULT_libustream-openssl 从而拉回整套 libopenssl;
-# 改为 mbedTLS 变体才能彻底去掉 OpenSSL (平替 WPA3-SAE/WPA2/uclient-fetch)
+# 改为 mbedTLS 变体才能彻底去掉 OpenSSL (供 apk/libustream 使用; Wi-Fi 加密由 wpad-mini 提供 WPA2-PSK)
 sed -i 's/^	libustream-openssl \\/	libustream-mbedtls \\/' include/target.mk
 
 # Lean 的 DEFAULT_PACKAGES.router 默认塞入 ssr-plus/DDNS/UPnP/curl/ip-full/ipset/turboacc 等,
@@ -115,6 +120,7 @@ for k in \
   CONFIG_DEFAULT_luci-app-nlbwmon \
   CONFIG_DEFAULT_luci-theme-design \
   CONFIG_DEFAULT_ca-certificates \
+  CONFIG_DEFAULT_wpad-basic-mbedtls \
   CONFIG_DEFAULT_ppp \
   CONFIG_DEFAULT_ppp-mod-pppoe
 do
@@ -137,6 +143,7 @@ for k in \
   CONFIG_PACKAGE_luci-lib-nixio_openssl \
   CONFIG_PACKAGE_wpad-openssl \
   CONFIG_PACKAGE_wpad-basic-openssl \
+  CONFIG_PACKAGE_wpad-basic-mbedtls \
   CONFIG_PACKAGE_luci-ssl-openssl \
   CONFIG_PACKAGE_luci-theme-netgear \
   CONFIG_PACKAGE_luci-theme-design \
@@ -195,7 +202,7 @@ for k in \
   CONFIG_PACKAGE_apk-mbedtls \
   CONFIG_LIBCURL_MBEDTLS \
   CONFIG_PACKAGE_luci-lib-nixio_notls \
-  CONFIG_PACKAGE_wpad-basic-mbedtls \
+  CONFIG_PACKAGE_wpad-mini \
   CONFIG_PACKAGE_uclient-fetch \
   CONFIG_PACKAGE_luci-theme-bootstrap \
   CONFIG_PACKAGE_ip-tiny \
@@ -251,10 +258,10 @@ make defconfig >/dev/null
 sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024/' .config
 
 echo "    配置核对:"
-for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
+for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_wpad-mini CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark; do
   grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || echo "      [!] ${k} 未生效" >&2
 done
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset; do
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset; do
   grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || echo "      [!] ${k} 仍在配置中" >&2
 done
 
