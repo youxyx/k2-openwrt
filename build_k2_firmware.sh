@@ -284,7 +284,8 @@ for attempt in 1 2 3; do
 done
 
 echo "==> [5/6] 编译 (GitHub ubuntu-latest 4 核并行; 低配本地机可改为 -j1; 中断后可直接重跑断点续编)"
-make V=s -j4
+# 不用 V=s: 避免 gnulib/sed 生成百万行日志拖慢 runner 与日志上传; 失败时按需重跑加 V=s
+make -j4
 
 echo "==> [6/6] 校验镜像大小"
 IMG=$(ls -1 bin/targets/ramips/mt7620/*phicomm_k2-v22.4-squashfs-sysupgrade.bin 2>/dev/null | head -1)
