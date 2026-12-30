@@ -162,6 +162,10 @@ want = {
     'CONFIG_BPF_JIT': False,
     'CONFIG_IP_NF_IPTABLES': False,
     'CONFIG_IP6_NF_IPTABLES': False,
+    # 内核与模块用 -Os 编译: 实测内核 7.81MB -> 6.67MB, zstd/lzma 后省 ~350KB,
+    # 换回 6~7 个 rootfs_data erase block(384~448KB), 不裁任何功能
+    'CONFIG_CC_OPTIMIZE_FOR_SIZE': True,
+    'CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE': False,
 }
 out, done = [], set()
 for l in lines:
@@ -176,7 +180,7 @@ for k, v in want.items():
     if k not in done:
         out.append(('%s=y' % k) if v else ('# %s is not set' % k))
 open(p, 'w').write('\n'.join(out) + '\n')
-print('    kernel config-6.18: zstd 开 / xz,BPF,legacy iptables 关')
+print('    kernel config-6.18: zstd 开 / xz,BPF,legacy iptables 关 / -Os 省体积')
 PY
 
 # (4) netifd 调 hostapd config_add 默认 ubus 30s 超时, 加长到 60s 兜底
@@ -321,7 +325,8 @@ for k in \
   CONFIG_KERNEL_KALLSYMS \
   CONFIG_KERNEL_BPF_STREAM_PARSER \
   CONFIG_KERNEL_MPTCP \
-  CONFIG_KERNEL_IPV6_MROUTE
+  CONFIG_KERNEL_IPV6_MROUTE \
+  CONFIG_KERNEL_CC_OPTIMIZE_FOR_PERFORMANCE
 do
   set_cfg "$k" n
 done
@@ -364,7 +369,8 @@ for k in \
   CONFIG_PACKAGE_luci-app-upnp \
   CONFIG_PACKAGE_luci-i18n-upnp-zh-cn \
   CONFIG_PACKAGE_kmod-nf-nathelper \
-  CONFIG_PACKAGE_kmod-nf-nathelper-extra
+  CONFIG_PACKAGE_kmod-nf-nathelper-extra \
+  CONFIG_KERNEL_CC_OPTIMIZE_FOR_SIZE
 do
   set_cfg "$k" y
 done
@@ -427,13 +433,13 @@ sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZ
 
 echo "    配置核对:"
 BADCORE=''
-for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_ppp CONFIG_PACKAGE_ppp-mod-pppoe CONFIG_PACKAGE_luci-proto-ppp CONFIG_PACKAGE_kmod-ppp CONFIG_PACKAGE_kmod-pppoe CONFIG_PACKAGE_kmod-pppox CONFIG_PACKAGE_ddns-scripts CONFIG_PACKAGE_ddns-scripts-services CONFIG_PACKAGE_luci-app-ddns CONFIG_PACKAGE_luci-i18n-ddns-zh-cn CONFIG_PACKAGE_miniupnpd-nftables CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-i18n-upnp-zh-cn CONFIG_PACKAGE_kmod-nf-nathelper CONFIG_PACKAGE_kmod-nf-nathelper-extra CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark CONFIG_PACKAGE_luci-theme-material CONFIG_PACKAGE_luci-app-package-manager CONFIG_PACKAGE_apk-mbedtls; do
+for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_ppp CONFIG_PACKAGE_ppp-mod-pppoe CONFIG_PACKAGE_luci-proto-ppp CONFIG_PACKAGE_kmod-ppp CONFIG_PACKAGE_kmod-pppoe CONFIG_PACKAGE_kmod-pppox CONFIG_PACKAGE_ddns-scripts CONFIG_PACKAGE_ddns-scripts-services CONFIG_PACKAGE_luci-app-ddns CONFIG_PACKAGE_luci-i18n-ddns-zh-cn CONFIG_PACKAGE_miniupnpd-nftables CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-i18n-upnp-zh-cn CONFIG_PACKAGE_kmod-nf-nathelper CONFIG_PACKAGE_kmod-nf-nathelper-extra CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark CONFIG_PACKAGE_luci-theme-material CONFIG_PACKAGE_luci-app-package-manager CONFIG_PACKAGE_apk-mbedtls CONFIG_KERNEL_CC_OPTIMIZE_FOR_SIZE; do
   grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || { echo "      [!] ${k} 未生效" >&2; BADCORE="${BADCORE} ${k}"; }
 done
 # 必须裁掉的大户: openssl 系(单 libopenssl 就 ~1.5MB)、Lua 栈、filetransfer、沙箱组件
 # 任何一个仍在 config 里都说明依赖链没断干净(之前 procd-seccomp/luci-compat 就因此反复被拉回),
 # 直接中止, 不再白跑 45 分钟全量编译
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_luci-lua-runtime CONFIG_PACKAGE_luci-lib-nixio CONFIG_PACKAGE_ucode-mod-lua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail CONFIG_PACKAGE_libstdcpp CONFIG_KERNEL_KALLSYMS CONFIG_KERNEL_BPF_STREAM_PARSER CONFIG_KERNEL_MPTCP CONFIG_KERNEL_IPV6_MROUTE; do
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_luci-lua-runtime CONFIG_PACKAGE_luci-lib-nixio CONFIG_PACKAGE_ucode-mod-lua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail CONFIG_PACKAGE_libstdcpp CONFIG_KERNEL_KALLSYMS CONFIG_KERNEL_BPF_STREAM_PARSER CONFIG_KERNEL_MPTCP CONFIG_KERNEL_IPV6_MROUTE CONFIG_KERNEL_CC_OPTIMIZE_FOR_PERFORMANCE; do
   grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || { echo "      [!] ${k} 仍在配置中" >&2; BADCORE="${BADCORE} ${k}"; }
 done
 # DDNS 走 uclient-fetch + libustream-mbedtls，不引入 curl/libcurl（否则多 200KB+）
@@ -453,6 +459,7 @@ done
 # 冷启动修复相关改动自检: 任何一项没落到源码里都会让 zstd/裁剪失效, 直接中止
 grep -q '^CONFIG_SQUASHFS_ZSTD=y' target/linux/generic/config-6.18 && echo "      OK  SQUASHFS_ZSTD=y (kernel)" || { echo "      [!] kernel config-6.18 未启用 SQUASHFS_ZSTD" >&2; BADCORE="${BADCORE} SQUASHFS_ZSTD"; }
 grep -q '^# CONFIG_SQUASHFS_XZ is not set' target/linux/generic/config-6.18 && echo "      OK  SQUASHFS_XZ off" || { echo "      [!] SQUASHFS_XZ 未关闭" >&2; BADCORE="${BADCORE} SQUASHFS_XZ"; }
+grep -q '^CONFIG_CC_OPTIMIZE_FOR_SIZE=y' target/linux/generic/config-6.18 && grep -q '^# CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE is not set' target/linux/generic/config-6.18 && echo "      OK  kernel -Os (config-6.18)" || { echo "      [!] kernel config-6.18 未切换为 -Os" >&2; BADCORE="${BADCORE} kernel_Os"; }
 grep -q 'zstd -Xcompression-level 19' include/image.mk && echo "      OK  image.mk zstd" || { echo "      [!] image.mk 未启用 zstd" >&2; BADCORE="${BADCORE} image.mk"; }
 grep -q 'ZSTD_SUPPORT=1' tools/squashfs4/Makefile && echo "      OK  mksquashfs4 zstd" || { echo "      [!] mksquashfs4 未启用 ZSTD_SUPPORT" >&2; BADCORE="${BADCORE} mksquashfs4"; }
 grep -q -- '-static-libstdc++' feeds/packages/net/zerotier/Makefile && echo "      OK  zerotier static-libstdc++" || { echo "      [!] zerotier 未静态链接 libstdc++" >&2; BADCORE="${BADCORE} zerotier"; }
