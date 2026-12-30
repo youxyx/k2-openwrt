@@ -387,6 +387,17 @@ done
 # 先解析一次依赖, 让新增应用对应的语言包符号出现
 make defconfig >/dev/null
 
+# 子包符号 (如 ppp-mod-pppoe, 依赖 PACKAGE_ppp) 在主包此前未勾选时并不存在于 .config,
+# 上面的 set_cfg 会因找不到符号而跳过; defconfig 之后符号才出现, 这里补勾一次,
+# 再由 defconfig 沿 +kmod-pppoe -> +kmod-pppox -> kmod-ppp 拉齐依赖
+for k in \
+  CONFIG_PACKAGE_ppp-mod-pppoe \
+  CONFIG_PACKAGE_luci-i18n-ddns-zh-cn
+do
+  set_cfg "$k" y
+done
+make defconfig >/dev/null
+
 # 只保留已选应用的简体中文语言包, 清理其余默认 i18n
 KEEP_I18N='base|firewall|zerotier|wol|arpbind|autoreboot|package-manager|ddns'
 for line in $(grep -oE '^CONFIG_PACKAGE_luci-i18n-[a-z0-9-]+-zh-cn=y' .config); do
