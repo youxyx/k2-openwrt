@@ -80,29 +80,6 @@
 
 ---
 
-## 自动构建与发布
-
-仓库通过 `.github/workflows/build-k2.yml` 自动构建并发布：
-
-- **触发**：每天 UTC 18:00（北京时间 02:00）检查一次上游版本标记：
-  - OpenWrt 版本：`include/version.mk` 的 `VERSION_NUMBER`；
-  - 内核小版本：`target/linux/ramips/Makefile` 的 `KERNEL_PATCHVER` + `include/kernel-<ver>` 的 `LINUX_VERSION`。
-  - 仅当这两个版本标记相对 `.github/upstream-state.json`（上次成功发布的版本）**发生变化**时才编译并发布；Lean 上游的日常零散提交（日更 / 设备修复等）**不触发**。
-- **发布前校验（任一不过即构建失败，不产生 Release）**：
-  1. 镜像大小 ≤ 8,069,392 字节（firmware 分区上限）；
-  2. squashfs 压缩器必须是 `zstd`（comp_id 6）；
-  3. `rootfs_data` ≥ 5 个 erase block（Linux jffs2 硬性下限，可正常挂载）；
-  4. 关键包 / 裁剪项 / 编译层修复的自检清单全部通过。
-- **发布**：校验通过后自动创建 Release，tag 为 `k2-<OpenWrt版本>-r<run号>`，附带镜像与 LF 行尾的 `SHA256SUMS.txt`，Release 说明包含 Lean commit、版本与内核、镜像大小、SHA256、rootfs_data 块数等；发布成功后回写 `.github/upstream-state.json` 并推到 `main`。若构建失败则状态不更新，下一天继续重试。
-- **手动触发**（Actions → Build Lean OpenWrt for Phicomm K2 → Run workflow）：
-  - `lean_commit`：留空 = 取上游 master 最新，或填写指定 commit；
-  - `publish_release`：默认 `true`；设 `false` 则只产出 artifact、不发布；
-  - `dry_run`：只检查上游版本并打印判定结果，不编译。
-
-> 换内核大版本（例如 6.18 → 6.19）时，构建脚本里针对 `config-6.18` 的修改会自检失败并中止（不会误发布），需要先适配脚本中的内核配置文件名。
-
----
-
 ## 刷机说明
 
 1. 从 [Releases](https://github.com/youxyx/k2-openwrt/releases) 下载 `openwrt-ramips-mt7620-phicomm_k2-v22.4-squashfs-sysupgrade.bin` 与 `SHA256SUMS.txt`，在路由器或 Linux 上校验：
