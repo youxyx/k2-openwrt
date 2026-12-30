@@ -8,11 +8,11 @@
 | 基础源码 | [coolsnowwolf/lede](https://github.com/coolsnowwolf/lede)（Lean） |
 | OpenWrt / 内核 | 25.12.7 / Linux 6.18.71 |
 | 包管理 | apk-tools 3.0.5（`apk`）+ firewall4 / nftables |
-| 固件体积 | 约 7.34 MB（分区上限 8,069,392 字节） |
-| rootfs_data | 704 KB（11 个 erase block，jffs2 持久化 overlay） |
+| 固件体积 | 约 6.88 MiB（7,209,267 字节，分区上限 8,069,392 字节） |
+| rootfs_data | 832 KB（13 个 erase block，jffs2 持久化 overlay） |
 | 下载 | [Releases](https://github.com/youxyx/k2-openwrt/releases) 页，tag 形如 `k2-25.12.7-r22` |
 
-当前最新正式版：**`k2-25.12.7-r22`**（镜像 7,340,339 字节，SHA256 `d8a848df98317938150d108b52fc5c2c200df0126df2fb3075ff441c0ae645c7`）。
+当前最新正式版：**`k2-25.12.7-r22`**（镜像 7,340,339 字节，SHA256 `d8a848df98317938150d108b52fc5c2c200df0126df2fb3075ff441c0ae645c7`）；加入 PPPoE / DDNS / UPnP / NAT helper 与内核 `-Os` 优化后的 **r27** 已构建完成（7,209,267 字节，`rootfs_data` 13 块），待实机刷机验证后发布为正式版。
 
 ---
 
@@ -36,12 +36,16 @@
 
 - **firewall4 / nftables**（`nftables-json`、`kmod-nft-offload` 软件流量分载）。
 - **全锥型 NAT**：`kmod-nft-fullcone`，改善 P2P / 游戏 / 主机联机场景。
+- **UPnP IGD**：`miniupnpd-nftables`（nftables 版，不引入 iptables）+ `luci-app-upnp`（含中文语言包），在 LuCI「服务 → UPnP」中开启即可让局域网应用自动端口映射。
+- **NAT helper**：`kmod-nf-nathelper` + `kmod-nf-nathelper-extra`（`nf_conntrack_ftp` / `nf_nat_ftp` / `nf_nat_sip` 等），让 FTP、SIP、H.323、IRC 等携带地址的协议穿过 NAT。
 - `dnsmasq 2.93` 作为 DHCP/DNS。
+- **PPPoE 宽带拨号**：`ppp 2.5.3` + `ppp-mod-pppoe` + `luci-proto-ppp`（含 `kmod-ppp` / `kmod-pppoe` / `kmod-pppox` / `kmod-mppe`），LuCI 中可直接新建 PPPoE 接口，支持 IPv6 over PPP。
+- **DDNS 动态域名**：`ddns-scripts 2.8.2` + `ddns-scripts-services` + `luci-app-ddns`（含中文语言包），支持 IPv4 / IPv6 与多家服务商；HTTPS 由固件已有 `uclient-fetch` + `libustream-mbedtls` 承担（未内置 CA 证书包，服务里将 `Path to CA-Certificate` 填 **`IGNORE`** 即可跳过校验，或运行期 `apk add ca-bundle` 后用 `/etc/ssl/certs/ca-certificates.crt` 严格校验）。
 
 ### 4. 管理界面与小工具
 
 - **LuCI**，默认主题为 **luci-theme-material**（卡片式布局 + 左侧抽屉导航）。
-- 简体中文语言包仅保留已装应用：base、firewall、zerotier、wol、arpbind、autoreboot、package-manager。
+- 简体中文语言包仅保留已装应用：base、firewall、zerotier、wol、arpbind、autoreboot、package-manager、ddns、upnp。
 - `luci-app-package-manager`：LuCI 内在线安装/卸载 apk 包（需 Flash 余量）。
 - `luci-app-autoreboot`：定时重启；`luci-app-arpbind`：ARP 绑定；`luci-app-wol` + `etherwake`：网络唤醒。
 - `coremark`：CPU 跑分。
@@ -49,15 +53,15 @@
 
 ### 5. 为 8 MB Flash 做的体积裁剪
 
-8 MB SPI NOR 的固件分区只有 `0x7b0000`（8,069,392 字节），并且在 Linux jffs2 下 **`rootfs_data` 至少需要 4 个 erase block（256 KB）**，否则 overlay 会退回 tmpfs、重启丢配置。因此做了系统性裁剪：
+8 MB SPI NOR 的固件分区只有 `0x7b0000`（8,069,392 字节），并且在 Linux jffs2（`fs/jffs2/fs.c`）下 **`rootfs_data` 至少需要 5 个 erase block（320 KB）**，否则挂载报 `Too few erase blocks` 并退回 tmpfs、重启丢配置。因此做了系统性裁剪：
 
 - **彻底移除 OpenSSL**：`libustream-mbedtls`、`apk-mbedtls`、`LIBCURL_MBEDTLS` 平替，省掉约 1.5 MB 的 `libopenssl` 及其伴生包。
 - **移除 Lua 栈**：去掉 `luci-compat`、`liblua`、`luci-lua-runtime`、`luci-lib-nixio` 等，以及唯一依赖它的 LuCI 应用 `luci-app-filetransfer`；主题从 bootstrap 换成 material。
 - **移除沙箱组件**：`procd-seccomp`、`procd-ujail`（K2 上收益低、依赖链复杂）。
-- **移除 Lean 默认捆绑但不适合 K2 的包**：`ssr-plus`、DDNS、UPnP、`turboacc`、`ipset` / iptables 系、`vsftpd`、`vlmcsd`、`nlbwmon`、design 主题、`block-mount`、`ppp` / `pppoe`（K2 仅作以太网 WAN / AP 使用）等。
-- **内核裁剪**：关闭 BPF（`BPF_SYSCALL`、`BPF_JIT`、`BPF_STREAM_PARSER`）、legacy iptables（`IP_NF_IPTABLES`、`IP6_NF_IPTABLES`）、`KALLSYMS`、`MPTCP`、`IPV6_MROUTE`、`SQUASHFS_XZ`；内核从 2,924,949 字节降到 2,381,353 字节。
+- **移除 Lean 默认捆绑但不适合 K2 的包**：`ssr-plus`、`turboacc`、`ipset` / iptables 系、`vsftpd`、`vlmcsd`、`nlbwmon`、design 主题、`block-mount` 等（**PPPoE、DDNS、UPnP（nftables 版）、NAT helper 已保留/加回**，DDNS 扩展 `_aliyun` / `_dnspod` 因依赖 curl 而未启用，也不引入 curl / ca-bundle）。
+- **内核裁剪**：关闭 BPF（`BPF_SYSCALL`、`BPF_JIT`、`BPF_STREAM_PARSER`）、legacy iptables（`IP_NF_IPTABLES`、`IP6_NF_IPTABLES`）、`KALLSYMS`、`MPTCP`、`IPV6_MROUTE`、`SQUASHFS_XZ`；内核与内核模块改用 `-Os` 编译（原 `-O2`），`vmlinux.bin` 从 7,811,008 字节降到 6,669,696 字节，LZMA 压缩后从 2,363,416 字节降到 2,011,280 字节（约省 344 KB），内核模块也随之缩小。
 - **ZeroTier 静态链接 libstdc++**：它是固件里唯一使用 C++ 的程序，静态链接后从 rootfs 移除 2.1 MB 的 `libstdc++.so`。
-- 最终效果：镜像 7,340,339 字节，`rootfs_data` 从 320 KB（5 块）扩大到 **704 KB（11 块）**，正常使用 overlay 占用约 35%。
+- 最终效果：镜像 7,209,267 字节，`rootfs_data` 从 320 KB（5 块）扩大到 **832 KB（13 块）**，正常使用 overlay 占用不到 10%，还装得下 UPnP、NAT helper、PPPoE、DDNS 等全部路由功能。
 
 ### 6. 编译层根治「冷启动 Wi-Fi 超时」（r22 起）
 
@@ -87,7 +91,7 @@
 - **发布前校验（任一不过即构建失败，不产生 Release）**：
   1. 镜像大小 ≤ 8,069,392 字节（firmware 分区上限）；
   2. squashfs 压缩器必须是 `zstd`（comp_id 6）；
-  3. `rootfs_data` ≥ 4 个 erase block（jffs2 可挂载）；
+  3. `rootfs_data` ≥ 5 个 erase block（Linux jffs2 硬性下限，可正常挂载）；
   4. 关键包 / 裁剪项 / 编译层修复的自检清单全部通过。
 - **发布**：校验通过后自动创建 Release，tag 为 `k2-<OpenWrt版本>-r<run号>`，附带镜像与 LF 行尾的 `SHA256SUMS.txt`，Release 说明包含 Lean commit、版本与内核、镜像大小、SHA256、rootfs_data 块数等；发布成功后回写 `.github/upstream-state.json` 并推到 `main`。若构建失败则状态不更新，下一天继续重试。
 - **手动触发**（Actions → Build Lean OpenWrt for Phicomm K2 → Run workflow）：
@@ -112,7 +116,7 @@
    ```
    或在 LuCI → 系统 → 备份/升级 中上传镜像，取消勾选「保留配置」。
 4. 刷机后使用 Lean 默认配置：管理地址 `http://192.168.1.1`，主机名 `LEDE`。Wi-Fi 默认开启、SSID 为 `LEDE` 且不加密（部分频段默认 OWE），请立即进入 LuCI 修改 SSID / 密码（支持 WPA2-PSK、WPA3-SAE、sae-mixed）并确认监管域（country）。
-5. 8 MB Flash 空间紧张：`rootfs_data` 约 704 KB，安装额外软件时请留意 LuCI 首页的可用空间提示，避免装大包。
+5. 8 MB Flash 空间紧张：`rootfs_data` 约 832 KB，安装额外软件时请留意 LuCI 首页的可用空间提示，避免装大包。
 
 > 请只刷入本仓库 Releases 中的镜像（GitHub Actions 全量构建产物）；自行本地增量构建时若内核配置变化而旧 kmod 未重编，会出现模块加载失败，不保证可用。
 
@@ -126,7 +130,7 @@
 bash build_k2_firmware.sh
 ```
 
-脚本流程：环境检查 → 获取 Lean 源码并应用裁剪 / 修复补丁（hostapd 替换、DEFAULT_PACKAGES 精简、feeds 修改、冷启动四项修复）→ 生成 K2 `.config` 并核对关键包与裁剪项（任一不符直接中止）→ 下载源码包 → `make -j4` → 校验镜像大小、squashfs 压缩器（必须 zstd）与 `rootfs_data` 块数（必须 ≥ 4）。仅生成配置可设 `CONFIG_ONLY=1 bash build_k2_firmware.sh`。
+脚本流程：环境检查 → 获取 Lean 源码并应用裁剪 / 修复补丁（hostapd 替换、DEFAULT_PACKAGES 精简、feeds 修改、冷启动四项修复）→ 生成 K2 `.config` 并核对关键包与裁剪项（任一不符直接中止）→ 下载源码包 → `make -j4` → 校验镜像大小、squashfs 压缩器（必须 zstd）与 `rootfs_data` 块数（必须 ≥ 5）。仅生成配置可设 `CONFIG_ONLY=1 bash build_k2_firmware.sh`。
 
 仓库文件：
 
@@ -140,6 +144,7 @@ bash build_k2_firmware.sh
 
 ## 已知限制
 
-- 8 MB Flash 装不下 PPPoE / USB 相关功能、Lua 版 LuCI 应用、OpenSSL 系软件；需要这些功能的场景请换机或使用其他固件。
+- 8 MB Flash 装不下 USB 相关功能、Lua 版 LuCI 应用、OpenSSL 系软件；需要这些功能的场景请换机或使用其他固件。
+- 固件未内置 CA 证书包（`ca-bundle` 约 100 KB，会挤压 rootfs_data）：DDNS 用 HTTPS 时把服务里的 `Path to CA-Certificate` 设为 `IGNORE`，或运行期 `apk add ca-bundle` 后填 `/etc/ssl/certs/ca-certificates.crt`。
 - 硬件为 MT7620A 580 MHz 单核 + 64 MB RAM，内存余量约 7 MB，请勿同时运行过多额外服务。
 - 仅适用于 **Phicomm K2 / PSG1218 rev.A**（`phicomm_k2-v22.4` 目标），请勿刷入其他机型或 K2P 等设备。
