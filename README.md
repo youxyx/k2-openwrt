@@ -10,9 +10,9 @@
 | 包管理 | apk-tools 3.0.5（`apk`）+ firewall4 / nftables |
 | 固件体积 | 约 6.88 MiB（7,209,267 字节，分区上限 8,069,392 字节） |
 | rootfs_data | 832 KB（13 个 erase block，jffs2 持久化 overlay） |
-| 下载 | [Releases](https://github.com/youxyx/k2-openwrt/releases) 页，tag 形如 `k2-25.12.7-r22` |
+| 下载 | [Releases](https://github.com/youxyx/k2-openwrt/releases) 页，tag 形如 `k2-25.12.7-r27` |
 
-当前最新正式版：**`k2-25.12.7-r27`**（镜像 7,209,267 字节，SHA256 `4ee79bb61dd2524af3b6d6c56031a20e78922b5ccc5f1aff5506e7a652782182`，已实机刷机并冷启动验证：jffs2 overlay 832 KB 正常挂载、重启配置保留、双频 Wi-Fi 与 ZeroTier 正常）。r27 是首份功能完整的正式固件，旧版 r22 因功能不完整已下架删除。
+当前最新正式版：**`k2-25.12.7-r27`**（镜像 7,209,267 字节，SHA256 `4ee79bb61dd2524af3b6d6c56031a20e78922b5ccc5f1aff5506e7a652782182`）。
 
 ---
 
@@ -63,7 +63,7 @@
 - **ZeroTier 静态链接 libstdc++**：它是固件里唯一使用 C++ 的程序，静态链接后从 rootfs 移除 2.1 MB 的 `libstdc++.so`。
 - 最终效果：镜像 7,209,267 字节，`rootfs_data` 从 320 KB（5 块）扩大到 **832 KB（13 块）**，正常使用 overlay 占用不到 10%，还装得下 UPnP、NAT helper、PPPoE、DDNS 等全部路由功能。
 
-### 6. 编译层根治「冷启动 Wi-Fi 超时」（r22 起）
+### 6. 编译层根治「冷启动 Wi-Fi 超时」
 
 **问题现象**：旧版固件冷启动时 hostapd 首次设置无线监管域（`COUNTRY_UPDATE`）要 60~120 秒，超过 netifd 调 `ubus call hostapd config_add` 的 30 秒超时，netifd 报 `setup failed` 而 AP 稍后才自己起来，导致 LuCI 显示无线 down、状态错乱，需要 `noscan` 或 `rc.local` 之类的运行期手段才能恢复。
 
