@@ -58,7 +58,7 @@
 - **彻底移除 OpenSSL**：`libustream-mbedtls`、`apk-mbedtls`、`LIBCURL_MBEDTLS` 平替，省掉约 1.5 MB 的 `libopenssl` 及其伴生包。
 - **移除 Lua 栈**：去掉 `luci-compat`、`liblua`、`luci-lua-runtime`、`luci-lib-nixio` 等，以及唯一依赖它的 LuCI 应用 `luci-app-filetransfer`；主题从 bootstrap 换成 material。
 - **移除沙箱组件**：`procd-seccomp`、`procd-ujail`（K2 上收益低、依赖链复杂）。
-- **移除 Lean 默认捆绑但不适合 K2 的包**：`ssr-plus`、`turboacc`、`ipset` / iptables 系、`vsftpd`、`vlmcsd`、`nlbwmon`、design 主题、`block-mount` 等（**PPPoE、DDNS、UPnP（nftables 版）、NAT helper 已保留/加回**，DDNS 扩展 `_aliyun` / `_dnspod` 因依赖 curl 而未启用，也不引入 curl / ca-bundle）。
+- **移除 Lean 默认捆绑但不适合 K2 的包**：`ssr-plus`、`turboacc`、`ipset` / iptables 系、`vsftpd`、`vlmcsd`、`nlbwmon`、design 主题、`block-mount` 等。基础路由功能所需的 PPPoE、DDNS、UPnP（nftables 版）、NAT helper 均包含在固件中（见上文「网络与加速」）；DDNS 扩展 `_aliyun` / `_dnspod` 依赖 curl 而未启用，也不引入 curl / ca-bundle。
 - **内核裁剪**：关闭 BPF（`BPF_SYSCALL`、`BPF_JIT`、`BPF_STREAM_PARSER`）、legacy iptables（`IP_NF_IPTABLES`、`IP6_NF_IPTABLES`）、`KALLSYMS`、`MPTCP`、`IPV6_MROUTE`、`SQUASHFS_XZ`；内核与内核模块改用 `-Os` 编译（原 `-O2`），`vmlinux.bin` 从 7,811,008 字节降到 6,669,696 字节，LZMA 压缩后从 2,363,416 字节降到 2,011,280 字节（约省 344 KB），内核模块也随之缩小。
 - **ZeroTier 静态链接 libstdc++**：它是固件里唯一使用 C++ 的程序，静态链接后从 rootfs 移除 2.1 MB 的 `libstdc++.so`。
 - 最终效果：镜像 7,209,267 字节，`rootfs_data` 从 320 KB（5 块）扩大到 **832 KB（13 块）**，正常使用 overlay 占用不到 10%，还装得下 UPnP、NAT helper、PPPoE、DDNS 等全部路由功能。
