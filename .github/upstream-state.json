@@ -1,7 +1,7 @@
 {
   "openwrt_version": "25.12.7",
   "kernel_version": "6.18.71",
-  "lean_commit": "459a4afee815348081e923eef144f497245c17e4",
-  "release_tag": "k2-25.12.7-r22",
-  "released_at": "2026-12-30T07:55:00Z"
+  "lean_commit": "326cb3300d868af4c85c48cdcbb1db6b0f414558",
+  "release_tag": "k2-25.12.7-r27",
+  "released_at": "2026-12-30T13:10:00Z"
 }
