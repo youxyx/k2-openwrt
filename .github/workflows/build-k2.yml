@@ -108,5 +108,5 @@ jobs:
           gh release create "$TAG" \
             "$BIN" artifacts/SHA256SUMS.txt \
             --title "Phicomm K2 / PSG1218 rev.A — Lean 25.12.7 (run ${{ github.run_number }})" \
-            --notes "Lean commit 459a4afe, 内核 6.18.71; rootfs_data >= 4 erase block (256KB) 以挂 jffs2 持久保存配置; 含 ZeroTier 1.16.2 + WireGuard + ip-tiny, hostapd-basic-mbedtls(WPA2-PSK / WPA3-SAE sae-mixed / 11r / 11w / OWE); 主题 luci-theme-material; 裁 procd-ujail/procd-seccomp 沙箱组件与 luci-app-filetransfer(Lua 栈约 190KB) 腾空间。刷机: sysupgrade -n, 无线可沿用 sae-mixed 或 psk2, 刷前备份 /etc/config 与 /etc/config/zero。" \
+            --notes "Lean commit 459a4afe, 内核 6.18.71; **冷启动 Wi-Fi 超时修复**: squashfs 改用 zstd -19 (单核解压吞吐为 xz 的约 9 倍, hostapd 监管域 COUNTRY_UPDATE 由 60~120s 降至 4~10s, 远低于 netifd 30s ubus 超时, 冷启动无线直接 up 且状态一致); 内核裁掉 BPF/xz 解压/legacy iptables/kallsyms/MPTCP/IPv6 mroute 等 K2 无用项, 同时把 rootfs_data 由 5 块提升到 11 块 (704KB); zerotier 静态链接 libstdc++, 从 rootfs 移除 2.1MB libstdc++.so; netifd 调 hostapd config_add 加长到 ubus -t 60 作兜底. 含 ZeroTier 1.16.2 + WireGuard + ip-tiny, hostapd-basic-mbedtls(WPA2-PSK / WPA3-SAE sae-mixed / 11r / 11w / OWE); 主题 luci-theme-material; 裁 procd-ujail/procd-seccomp 沙箱组件与 luci-app-filetransfer. 刷机: sysupgrade -n, 刷前备份 /etc/config 与 /etc/config/zerotier." \
             --target "${{ github.sha }}"

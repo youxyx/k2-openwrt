@@ -99,6 +99,90 @@ grep -q 'USE_SECCOMP:procd-seccomp' package/base-files/Makefile && { echo "base-
 # 是最后一道强制拉回 procd-seccomp 的依赖; 去掉该 select (保留内核 seccomp 支持)
 sed -i 's/^\([[:space:]]*\)select PACKAGE_procd-seccomp$/\1# select PACKAGE_procd-seccomp (K2 trimmed)/' config/Config-build.in
 
+# ================= 编译层修复: 冷启动 Wi-Fi 超时根因 =================
+# 根因: rootfs 用 xz (preset 9e) 压缩, K2 (580MHz 单核) 解压吞吐仅 ~0.5MB/s;
+# 冷启动时解压 libstdc++.so / hostapd / 库文件耗时数十秒, hostapd 无法在 netifd
+# 调用 `ubus call hostapd config_add` 的 30s 默认超时内就绪 -> netifd 报 setup failed,
+# AP 稍后才自己起来, 导致无线状态错乱 (LuCI 显示 down)。
+# 修复: (1) 改用 zstd -19 打包 squashfs (解压吞吐为 xz 的数倍, 且同样 1MB block 下
+#          压缩率接近 xz, 体积可控); (2) 内核只留 zstd 解压器并裁掉 K2 用不到的内核
+#          子系统 (BPF/legacy iptables/kallsyms/MPTCP 等) 把空间让给 rootfs;
+#          (3) 唯一 C++ 程序 zerotier 静态链接 libstdc++, 从 rootfs 移除 2.1MB 的
+#          libstdc++.so (否则 zstd 也装不下 5 个 rootfs_data erase block);
+#          (4) netifd 调 hostapd 加长 ubus 超时 (60s) 作防御性兜底。
+
+# (3) zerotier 静态链接 libstdc++ (唯一使用 C++ 的包)
+ZT_MK=feeds/packages/net/zerotier/Makefile
+sed -i 's/ +libstdcpp//' "${ZT_MK}"
+grep -q 'libstdcpp' "${ZT_MK}" && { echo "zerotier 去除 libstdcpp 依赖失败"; exit 1; }
+sed -i 's|^TARGET_LDFLAGS += -Wl,--as-needed -Wl,-z,noexecstack$|TARGET_LDFLAGS += -Wl,--as-needed -Wl,-z,noexecstack -static-libstdc++ -Wl,--gc-sections|' "${ZT_MK}"
+grep -q -- '-static-libstdc++' "${ZT_MK}" || { echo "zerotier 静态链接 libstdc++ 注入失败"; exit 1; }
+
+# (1) host 端 mksquashfs4 增加 zstd 支持 (默认未编入)
+python3 - <<'PY'
+p = 'tools/squashfs4/Makefile'
+s = open(p).read()
+if 'ZSTD_SUPPORT=1' not in s:
+    old = ('\t\tXZ_EXTENDED_OPTIONS=1 \\\n'
+           '\t\tEXTRA_CFLAGS="-I$(STAGING_DIR_HOST)/include" \\\n')
+    new = ('\t\tXZ_EXTENDED_OPTIONS=1 \\\n'
+           '\t\tZSTD_SUPPORT=1 \\\n'
+           '\t\tEXTRA_CFLAGS="-I$(STAGING_DIR_HOST)/include" \\\n'
+           '\t\tLDFLAGS="-L$(STAGING_DIR_HOST)/lib" \\\n')
+    assert old in s, 'tools/squashfs4/Makefile 结构与预期不符'
+    open(p, 'w').write(s.replace(old, new, 1))
+assert 'ZSTD_SUPPORT=1' in open(p).read()
+print('    mksquashfs4: 已启用 ZSTD_SUPPORT')
+PY
+
+# (1) image.mk: 内核配置了 CONFIG_SQUASHFS_ZSTD 时以 zstd -19 打包 (块大小仍 1024k)
+python3 - <<'PY'
+p = 'include/image.mk'
+s = open(p).read()
+if 'SQUASHFS_ZSTD' not in s:
+    old = '  SQUASHFSCOMP := xz $(LZMA_XZ_OPTIONS) $(BCJ_FILTER)\nendif\n'
+    new = old + 'ifeq ($(CONFIG_SQUASHFS_ZSTD),y)\n  SQUASHFSCOMP := zstd -Xcompression-level 19\nendif\n'
+    assert old in s, 'include/image.mk 结构与预期不符'
+    open(p, 'w').write(s.replace(old, new, 1))
+assert 'zstd -Xcompression-level 19' in open(p).read()
+print('    image.mk: SQUASHFSCOMP 已支持 zstd -19')
+PY
+
+# (2) 内核配置: 开 zstd squashfs、关 xz 解压器及 K2 用不到的大项
+#     (实测有效的 6 项; 其余 KALLSYMS/MPTCP/IPV6_MROUTE 等由下面 [3/6] 的
+#      CONFIG_KERNEL_* 统一关闭, 注入内核后同为 not set)
+python3 - <<'PY'
+import re
+p = 'target/linux/generic/config-6.18'
+lines = open(p).read().splitlines()
+want = {
+    'CONFIG_SQUASHFS_ZSTD': True,
+    'CONFIG_SQUASHFS_XZ': False,
+    'CONFIG_BPF_SYSCALL': False,
+    'CONFIG_BPF_JIT': False,
+    'CONFIG_IP_NF_IPTABLES': False,
+    'CONFIG_IP6_NF_IPTABLES': False,
+}
+out, done = [], set()
+for l in lines:
+    m = re.match(r'^(?:# )?(CONFIG_[A-Za-z0-9_]+)(?:=| is not set)', l)
+    k = m.group(1) if m else None
+    if k in want:
+        out.append(('%s=y' % k) if want[k] else ('# %s is not set' % k))
+        done.add(k)
+    else:
+        out.append(l)
+for k, v in want.items():
+    if k not in done:
+        out.append(('%s=y' % k) if v else ('# %s is not set' % k))
+open(p, 'w').write('\n'.join(out) + '\n')
+print('    kernel config-6.18: zstd 开 / xz,BPF,legacy iptables 关')
+PY
+
+# (4) netifd 调 hostapd config_add 默认 ubus 30s 超时, 加长到 60s 兜底
+sed -i 's/ubus call hostapd config_add/ubus -t 60 call hostapd config_add/' package/kernel/mac80211/files/lib/netifd/wireless/mac80211.sh
+grep -q 'ubus -t 60 call hostapd config_add' package/kernel/mac80211/files/lib/netifd/wireless/mac80211.sh || { echo "netifd ubus 超时修改失败"; exit 1; }
+
 echo "==> [3/6] 生成 K2 目标 .config 并按最终清单修改"
 # 关键: 必须以最小目标配置起步, 不能直接用 make defconfig(默认会落到 x86_64)
 printf 'CONFIG_TARGET_ramips=y\nCONFIG_TARGET_ramips_mt7620=y\nCONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4=y\n' > .config
@@ -242,7 +326,12 @@ for k in \
   CONFIG_PACKAGE_lua \
   CONFIG_PACKAGE_ucode-mod-lua \
   CONFIG_PACKAGE_procd-seccomp \
-  CONFIG_PACKAGE_procd-ujail
+  CONFIG_PACKAGE_procd-ujail \
+  CONFIG_PACKAGE_libstdcpp \
+  CONFIG_KERNEL_KALLSYMS \
+  CONFIG_KERNEL_BPF_STREAM_PARSER \
+  CONFIG_KERNEL_MPTCP \
+  CONFIG_KERNEL_IPV6_MROUTE
 do
   set_cfg "$k" n
 done
@@ -316,9 +405,16 @@ done
 # 必须裁掉的大户: openssl 系(单 libopenssl 就 ~1.5MB)、Lua 栈、filetransfer、沙箱组件
 # 任何一个仍在 config 里都说明依赖链没断干净(之前 procd-seccomp/luci-compat 就因此反复被拉回),
 # 直接中止, 不再白跑 45 分钟全量编译
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_luci-lua-runtime CONFIG_PACKAGE_luci-lib-nixio CONFIG_PACKAGE_ucode-mod-lua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail; do
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_luci-lua-runtime CONFIG_PACKAGE_luci-lib-nixio CONFIG_PACKAGE_ucode-mod-lua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail CONFIG_PACKAGE_libstdcpp CONFIG_KERNEL_KALLSYMS CONFIG_KERNEL_BPF_STREAM_PARSER CONFIG_KERNEL_MPTCP CONFIG_KERNEL_IPV6_MROUTE; do
   grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || { echo "      [!] ${k} 仍在配置中" >&2; BADCORE="${BADCORE} ${k}"; }
 done
+# 冷启动修复相关改动自检: 任何一项没落到源码里都会让 zstd/裁剪失效, 直接中止
+grep -q '^CONFIG_SQUASHFS_ZSTD=y' target/linux/generic/config-6.18 && echo "      OK  SQUASHFS_ZSTD=y (kernel)" || { echo "      [!] kernel config-6.18 未启用 SQUASHFS_ZSTD" >&2; BADCORE="${BADCORE} SQUASHFS_ZSTD"; }
+grep -q '^# CONFIG_SQUASHFS_XZ is not set' target/linux/generic/config-6.18 && echo "      OK  SQUASHFS_XZ off" || { echo "      [!] SQUASHFS_XZ 未关闭" >&2; BADCORE="${BADCORE} SQUASHFS_XZ"; }
+grep -q 'zstd -Xcompression-level 19' include/image.mk && echo "      OK  image.mk zstd" || { echo "      [!] image.mk 未启用 zstd" >&2; BADCORE="${BADCORE} image.mk"; }
+grep -q 'ZSTD_SUPPORT=1' tools/squashfs4/Makefile && echo "      OK  mksquashfs4 zstd" || { echo "      [!] mksquashfs4 未启用 ZSTD_SUPPORT" >&2; BADCORE="${BADCORE} mksquashfs4"; }
+grep -q -- '-static-libstdc++' feeds/packages/net/zerotier/Makefile && echo "      OK  zerotier static-libstdc++" || { echo "      [!] zerotier 未静态链接 libstdc++" >&2; BADCORE="${BADCORE} zerotier"; }
+grep -q 'ubus -t 60 call hostapd config_add' package/kernel/mac80211/files/lib/netifd/wireless/mac80211.sh && echo "      OK  hostapd ubus timeout 60s" || { echo "      [!] mac80211.sh ubus 超时未修改" >&2; BADCORE="${BADCORE} mac80211.sh"; }
 if [ -n "${BADCORE}" ]; then
   echo "    [失败] 配置核对未通过, 先修依赖链再编译:${BADCORE}" >&2
   exit 1
@@ -359,13 +455,20 @@ fi
 # 按 squashfs 实际结束位置推算 rootfs_data 大小并强制校验。
 ROOT_SQFS=$(ls -1 build_dir/target-*/linux-ramips_mt7620/root.squashfs 2>/dev/null | head -1)
 python3 - "${IMG}" "${ROOT_SQFS}" <<'PY'
-import os, sys
+import os, struct, sys
 img, sqfs = sys.argv[1], sys.argv[2]
 data = open(img, 'rb').read()
 pos = data.find(b'hsqs')
 if pos < 0 or not sqfs or not os.path.exists(sqfs):
     print('    [警告] 未能定位 squashfs, 跳过 rootfs_data 校验')
     sys.exit(0)
+# squashfs 超级块: s_compression (u16 LE, 偏移 20): 1=gzip 2=lzma 3=lzo 4=xz 5=lz4 6=zstd
+comp = struct.unpack_from('<H', data, pos + 20)[0]
+comp_names = {1: 'gzip', 2: 'lzma', 3: 'lzo', 4: 'xz', 5: 'lz4', 6: 'zstd'}
+print(f'    squashfs 压缩器: {comp_names.get(comp, comp)} (id={comp})')
+if comp != 6:
+    print('    [失败] squashfs 不是 zstd 压缩, 冷启动解压会退回 xz 慢速路径, 检查 image.mk/kernel 配置', file=sys.stderr)
+    sys.exit(1)
 end = pos + os.path.getsize(sqfs)
 start = (end + 0xFFFF) // 0x10000 * 0x10000
 rfs_data = 0x7B0000 - start
@@ -374,6 +477,8 @@ print(f'    squashfs 结束={end} (0x{end:x}), rootfs_data 起始=0x{start:x}, �
 if blocks < 4:
     print(f'    [失败] jffs2 至少需要 4 个 erase block, 当前仅 {blocks} 个, 需再裁 {4*0x10000 - rfs_data} B' , file=sys.stderr)
     sys.exit(1)
+if blocks < 5:
+    print('    [提示] 仅剩 4 个 erase block (256KB), overlay 可用空间偏紧, 建议再裁 >= %d B 回到 5 块 (320KB)' % (5*0x10000 - rfs_data))
 print('    [通过] rootfs_data >= 4 erase block, jffs2 overlay 可正常挂载并持久保存配置')
 PY
 echo "    [通过] 可以刷入。刷机前务必备份 /etc/config/zero 与 /etc/config, 并准备 TTL 救砖"
