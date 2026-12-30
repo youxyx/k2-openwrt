@@ -239,8 +239,8 @@ jobs:
           fi
           BLOCKS=$(grep -oE '\([0-9]+ 个 erase block\)' build_k2.log | tail -1 | grep -oE '[0-9]+' || true)
           echo "rootfs_data: ${BLOCKS:-?} 个 erase block"
-          if [ -z "${BLOCKS:-}" ] || [ "$BLOCKS" -lt 4 ]; then
-            echo "::error::rootfs_data 少于 4 个 erase block，overlay 无法持久化，拒绝发布"
+          if [ -z "${BLOCKS:-}" ] || [ "$BLOCKS" -lt 5 ]; then
+            echo "::error::rootfs_data 少于 5 个 erase block（Linux jffs2 硬性下限），overlay 无法挂载，拒绝发布"
             exit 1
           fi
           echo "全部校验门通过，允许发布"
@@ -282,15 +282,14 @@ jobs:
           **编译自检（全部门通过后才会自动发布，否则构建失败且不产生 Release）**
           - 镜像大小未超过 firmware 分区上限 8,069,392 字节
           - squashfs 压缩器为 zstd (comp_id 6)
-          - rootfs_data >= 4 个 erase block（jffs2 可正常挂载并持久保存配置）
+          - rootfs_data >= 5 个 erase block（Linux jffs2 硬性下限，可正常挂载并持久保存配置）
 
-          **固化特性（自 r22 起写入 build_k2_firmware.sh）**
+          **固化特性（写入 build_k2_firmware.sh）**
           - squashfs 使用 zstd -19：冷启动 hostapd 监管域 COUNTRY_UPDATE 由 60~120s 降至数秒，避免 netifd 30s ubus 超时
-          - 内核裁剪（关闭 BPF/legacy iptables/kallsyms/MPTCP/IPv6 mroute 等），rootfs_data 提升到 11 块（704KB）
-          - zerotier 静态链接 libstdc++，移除 2.1MB libstdc++.so
+          - 内核裁剪（关闭 BPF/legacy iptables/kallsyms/MPTCP/IPv6 mroute 等）+ zerotier 静态链接 libstdc++（省 2.1MB libstdc++.so），为 rootfs 腾出空间
           - netifd 调 hostapd config_add 超时加长到 60s 作兜底
-          - 保留 ZeroTier 1.16.2 + WireGuard + ip-tiny；hostapd-basic-mbedtls（WPA2-PSK / WPA3-SAE sae-mixed / 11r / 11w / OWE）
-          - 主题 luci-theme-material；裁 procd-ujail / procd-seccomp 沙箱组件与 luci-app-filetransfer
+          - 保留 ZeroTier 1.16.2 + WireGuard + ip-tiny；PPPoE（ppp + ppp-mod-pppoe + luci-proto-ppp）；DDNS（ddns-scripts + luci-app-ddns，HTTPS 走 uclient-fetch，服务里 cacert 填 IGNORE 或安装 ca-bundle）
+          - hostapd-basic-mbedtls（WPA2-PSK / WPA3-SAE sae-mixed / 11r / 11w / OWE）；主题 luci-theme-material；裁 procd-ujail / procd-seccomp 沙箱组件与 luci-app-filetransfer
 
           **自动触发**：上游 OpenWrt 版本号或 ramips 内核小版本变化时自动编译并发布（日常提交不触发）；超出分区大小限制直接构建失败、不发布。
 

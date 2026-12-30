@@ -268,8 +268,6 @@ for k in \
   CONFIG_PACKAGE_luci-theme-design \
   CONFIG_PACKAGE_ip-full \
   CONFIG_PACKAGE_pdnsd-alt \
-  CONFIG_PACKAGE_ddns-scripts \
-  CONFIG_PACKAGE_ddns-scripts-services \
   CONFIG_PACKAGE_ddns-scripts_aliyun \
   CONFIG_PACKAGE_ddns-scripts_dnspod \
   CONFIG_PACKAGE_luci-app-splash \
@@ -278,7 +276,6 @@ for k in \
   CONFIG_PACKAGE_miniupnpd \
   CONFIG_PACKAGE_luci-app-ssr-plus \
   CONFIG_PACKAGE_luci-app-turboacc \
-  CONFIG_PACKAGE_luci-app-ddns \
   CONFIG_PACKAGE_luci-app-vlmcsd \
   CONFIG_PACKAGE_luci-app-vsftpd \
   CONFIG_PACKAGE_luci-app-design-config \
@@ -303,13 +300,6 @@ for k in \
   CONFIG_PACKAGE_ca-certificates \
   CONFIG_PACKAGE_ca-bundle \
   CONFIG_PACKAGE_dnsmasq-full \
-  CONFIG_PACKAGE_ppp \
-  CONFIG_PACKAGE_ppp-mod-pppoe \
-  CONFIG_PACKAGE_luci-proto-ppp \
-  CONFIG_PACKAGE_kmod-ppp \
-  CONFIG_PACKAGE_kmod-pppoe \
-  CONFIG_PACKAGE_kmod-pppox \
-  CONFIG_PACKAGE_kmod-tcp-bbr \
   CONFIG_PACKAGE_luci-app-filetransfer \
   CONFIG_PACKAGE_luci-i18n-filetransfer-zh-cn \
   CONFIG_PACKAGE_luci-theme-bootstrap \
@@ -336,6 +326,14 @@ do
   set_cfg "$k" n
 done
 
+# PPPoE 与 DDNS 已加回：
+#   - PPPoE: ppp + ppp-mod-pppoe + luci-proto-ppp（kmod-ppp/pppoe/pppox/mppe 由依赖自动拉入）
+#   - DDNS : ddns-scripts(+services) + luci-app-ddns + 中文语言包
+#   DDNS 的 HTTPS 由固件已有的 uclient-fetch + libustream-mbedtls 承担，不引入 curl、
+#   不装 ca-bundle（约 100KB，会使 rootfs_data 掉到 jffs2 下限 5 块）；
+#   服务里把 cacert 设为 IGNORE 即可跳过证书校验（脚本自动加 --no-check-certificate），
+#   要严格校验可运行期 `apk add ca-bundle` 后填 /etc/ssl/certs/ca-certificates.crt。
+#
 # 必须勾选 (mbedTLS 平替 + 基础)
 for k in \
   CONFIG_PACKAGE_libmbedtls \
@@ -348,7 +346,14 @@ for k in \
   CONFIG_PACKAGE_ip-tiny \
   CONFIG_PACKAGE_dnsmasq \
   CONFIG_PACKAGE_kmod-nft-offload \
-  CONFIG_PACKAGE_kmod-nft-fullcone
+  CONFIG_PACKAGE_kmod-nft-fullcone \
+  CONFIG_PACKAGE_ppp \
+  CONFIG_PACKAGE_ppp-mod-pppoe \
+  CONFIG_PACKAGE_luci-proto-ppp \
+  CONFIG_PACKAGE_ddns-scripts \
+  CONFIG_PACKAGE_ddns-scripts-services \
+  CONFIG_PACKAGE_luci-app-ddns \
+  CONFIG_PACKAGE_luci-i18n-ddns-zh-cn
 do
   set_cfg "$k" y
 done
@@ -383,7 +388,7 @@ done
 make defconfig >/dev/null
 
 # 只保留已选应用的简体中文语言包, 清理其余默认 i18n
-KEEP_I18N='base|firewall|zerotier|wol|arpbind|autoreboot|package-manager'
+KEEP_I18N='base|firewall|zerotier|wol|arpbind|autoreboot|package-manager|ddns'
 for line in $(grep -oE '^CONFIG_PACKAGE_luci-i18n-[a-z0-9-]+-zh-cn=y' .config); do
   key="${line%%=*}"
   if ! echo "${key}" | grep -Eq "luci-i18n-(${KEEP_I18N})-zh-cn"; then
@@ -399,7 +404,7 @@ sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZ
 
 echo "    配置核对:"
 BADCORE=''
-for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark CONFIG_PACKAGE_luci-theme-material CONFIG_PACKAGE_luci-app-package-manager CONFIG_PACKAGE_apk-mbedtls; do
+for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_ppp CONFIG_PACKAGE_ppp-mod-pppoe CONFIG_PACKAGE_luci-proto-ppp CONFIG_PACKAGE_kmod-ppp CONFIG_PACKAGE_kmod-pppoe CONFIG_PACKAGE_kmod-pppox CONFIG_PACKAGE_ddns-scripts CONFIG_PACKAGE_ddns-scripts-services CONFIG_PACKAGE_luci-app-ddns CONFIG_PACKAGE_luci-i18n-ddns-zh-cn CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark CONFIG_PACKAGE_luci-theme-material CONFIG_PACKAGE_luci-app-package-manager CONFIG_PACKAGE_apk-mbedtls; do
   grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || { echo "      [!] ${k} 未生效" >&2; BADCORE="${BADCORE} ${k}"; }
 done
 # 必须裁掉的大户: openssl 系(单 libopenssl 就 ~1.5MB)、Lua 栈、filetransfer、沙箱组件
@@ -408,6 +413,12 @@ done
 for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_luci-lua-runtime CONFIG_PACKAGE_luci-lib-nixio CONFIG_PACKAGE_ucode-mod-lua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail CONFIG_PACKAGE_libstdcpp CONFIG_KERNEL_KALLSYMS CONFIG_KERNEL_BPF_STREAM_PARSER CONFIG_KERNEL_MPTCP CONFIG_KERNEL_IPV6_MROUTE; do
   grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || { echo "      [!] ${k} 仍在配置中" >&2; BADCORE="${BADCORE} ${k}"; }
 done
+# DDNS 走 uclient-fetch + libustream-mbedtls，不引入 curl/libcurl（否则多 200KB+）
+if grep -q '^CONFIG_PACKAGE_curl=y' .config; then
+  echo "      [!] curl 被意外拉入" >&2; BADCORE="${BADCORE} curl"
+else
+  echo "      OFF CONFIG_PACKAGE_curl"
+fi
 # 冷启动修复相关改动自检: 任何一项没落到源码里都会让 zstd/裁剪失效, 直接中止
 grep -q '^CONFIG_SQUASHFS_ZSTD=y' target/linux/generic/config-6.18 && echo "      OK  SQUASHFS_ZSTD=y (kernel)" || { echo "      [!] kernel config-6.18 未启用 SQUASHFS_ZSTD" >&2; BADCORE="${BADCORE} SQUASHFS_ZSTD"; }
 grep -q '^# CONFIG_SQUASHFS_XZ is not set' target/linux/generic/config-6.18 && echo "      OK  SQUASHFS_XZ off" || { echo "      [!] SQUASHFS_XZ 未关闭" >&2; BADCORE="${BADCORE} SQUASHFS_XZ"; }
@@ -450,8 +461,9 @@ if [ "${SIZE}" -gt "${IMAGE_SIZE_LIMIT}" ]; then
   exit 1
 fi
 
-# 内核 jffs2 要求分区 >= 4 个 erase block (4 * 64KiB = 256KiB), 否则 mount_root
-# 报 "Too few erase blocks" 并退回 tmpfs overlay, 导致重启丢配置。
+# 内核 jffs2 (fs/jffs2/fs.c) 要求 flash_size >= 5 * erasesize, 即 rootfs_data 至少
+# 5 个 erase block (5 * 64KiB = 320KiB), 否则挂载报 "Too few erase blocks" 并退回
+# tmpfs overlay, 导致重启丢配置。
 # 按 squashfs 实际结束位置推算 rootfs_data 大小并强制校验。
 ROOT_SQFS=$(ls -1 build_dir/target-*/linux-ramips_mt7620/root.squashfs 2>/dev/null | head -1)
 python3 - "${IMG}" "${ROOT_SQFS}" <<'PY'
@@ -474,11 +486,11 @@ start = (end + 0xFFFF) // 0x10000 * 0x10000
 rfs_data = 0x7B0000 - start
 blocks = rfs_data // 0x10000
 print(f'    squashfs 结束={end} (0x{end:x}), rootfs_data 起始=0x{start:x}, 大小={rfs_data} B ({blocks} 个 erase block)')
-if blocks < 4:
-    print(f'    [失败] jffs2 至少需要 4 个 erase block, 当前仅 {blocks} 个, 需再裁 {4*0x10000 - rfs_data} B' , file=sys.stderr)
-    sys.exit(1)
 if blocks < 5:
-    print('    [提示] 仅剩 4 个 erase block (256KB), overlay 可用空间偏紧, 建议再裁 >= %d B 回到 5 块 (320KB)' % (5*0x10000 - rfs_data))
-print('    [通过] rootfs_data >= 4 erase block, jffs2 overlay 可正常挂载并持久保存配置')
+    print(f'    [失败] jffs2 至少需要 5 个 erase block, 当前仅 {blocks} 个, 需再裁 {5*0x10000 - rfs_data} B' , file=sys.stderr)
+    sys.exit(1)
+if blocks < 6:
+    print('    [提示] 仅剩 5 个 erase block (320KB), 刚好达到 jffs2 下限, 建议再裁 >= %d B 回到 6 块 (384KB)' % (6*0x10000 - rfs_data))
+print(f'    [通过] rootfs_data = {blocks} 个 erase block (>= 5, jffs2 overlay 可正常挂载并持久保存配置)')
 PY
 echo "    [通过] 可以刷入。刷机前务必备份 /etc/config/zero 与 /etc/config, 并准备 TTL 救砖"
