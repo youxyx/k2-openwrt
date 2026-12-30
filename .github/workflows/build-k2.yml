@@ -2,12 +2,12 @@ name: Build Lean OpenWrt for Phicomm K2
 
 on:
   schedule:
-    # 每 6 小时检查上游版本标记：
+    # 每天检查一次（UTC 18:00 = 北京时间 02:00）上游版本标记：
     #   - OpenWrt 版本：include/version.mk 中 VERSION_NUMBER 默认值
     #   - ramips 内核小版本：target/linux/ramips/Makefile 的 KERNEL_PATCHVER + include/kernel-<ver>
     # 仅当版本标记相对“上次成功发布的版本”(.github/upstream-state.json) 变化时才编译并发布；
     # Lean 上游的日常零散提交（日更/设备修复等）不触发。
-    - cron: '0 */6 * * *'
+    - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
       lean_commit:
