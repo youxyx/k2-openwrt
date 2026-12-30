@@ -12,7 +12,7 @@
 | rootfs_data | 832 KB（13 个 erase block，jffs2 持久化 overlay） |
 | 下载 | [Releases](https://github.com/youxyx/k2-openwrt/releases) 页，tag 形如 `k2-25.12.7-r22` |
 
-当前最新正式版：**`k2-25.12.7-r27`**（镜像 7,209,267 字节，SHA256 `4ee79bb61dd2524af3b6d6c56031a20e78922b5ccc5f1aff5506e7a652782182`，已实机刷机并冷启动验证：jffs2 overlay 832 KB 正常挂载、重启配置保留、双频 Wi-Fi 与 ZeroTier 正常）；上一版 `k2-25.12.7-r22` 保留在 Releases。
+当前最新正式版：**`k2-25.12.7-r27`**（镜像 7,209,267 字节，SHA256 `4ee79bb61dd2524af3b6d6c56031a20e78922b5ccc5f1aff5506e7a652782182`，已实机刷机并冷启动验证：jffs2 overlay 832 KB 正常挂载、重启配置保留、双频 Wi-Fi 与 ZeroTier 正常）。r27 是首份功能完整的正式固件，旧版 r22 因功能不完整已下架删除。
 
 ---
 
