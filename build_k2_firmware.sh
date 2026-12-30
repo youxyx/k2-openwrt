@@ -272,8 +272,8 @@ for k in \
   CONFIG_PACKAGE_ddns-scripts_dnspod \
   CONFIG_PACKAGE_luci-app-splash \
   CONFIG_PACKAGE_luci-app-ramfree \
-  CONFIG_PACKAGE_luci-app-upnp \
   CONFIG_PACKAGE_miniupnpd \
+  CONFIG_PACKAGE_miniupnpd-iptables \
   CONFIG_PACKAGE_luci-app-ssr-plus \
   CONFIG_PACKAGE_luci-app-turboacc \
   CONFIG_PACKAGE_luci-app-vlmcsd \
@@ -326,9 +326,15 @@ do
   set_cfg "$k" n
 done
 
-# PPPoE 与 DDNS 已加回：
+# 基础路由功能补齐：
 #   - PPPoE: ppp + ppp-mod-pppoe + luci-proto-ppp（kmod-ppp/pppoe/pppox/mppe 由依赖自动拉入）
 #   - DDNS : ddns-scripts(+services) + luci-app-ddns + 中文语言包
+#   - UPnP : miniupnpd-nftables（nftables 版，luci-app-upnp 在 firewall4 下只会选它，
+#            不拉 iptables/miniupnpd-iptables）+ luci-app-upnp + 中文语言包
+#            （依赖 flock/libcap-ng/libmnl/libnftnl/libuuid 由 defconfig 自动带入）
+#   - NAT helper: kmod-nf-nathelper + kmod-nf-nathelper-extra（FTP/SIP/H.323/IRC 等
+#            conntrack helper，内网跑老协议/游戏联机穿透 NAT 需要；nftables 由
+#            kmod-nft-nat 提供，不依赖 iptables）
 #   DDNS 的 HTTPS 由固件已有的 uclient-fetch + libustream-mbedtls 承担，不引入 curl、
 #   不装 ca-bundle（约 100KB，会使 rootfs_data 掉到 jffs2 下限 5 块）；
 #   服务里把 cacert 设为 IGNORE 即可跳过证书校验（脚本自动加 --no-check-certificate），
@@ -353,7 +359,12 @@ for k in \
   CONFIG_PACKAGE_ddns-scripts \
   CONFIG_PACKAGE_ddns-scripts-services \
   CONFIG_PACKAGE_luci-app-ddns \
-  CONFIG_PACKAGE_luci-i18n-ddns-zh-cn
+  CONFIG_PACKAGE_luci-i18n-ddns-zh-cn \
+  CONFIG_PACKAGE_miniupnpd-nftables \
+  CONFIG_PACKAGE_luci-app-upnp \
+  CONFIG_PACKAGE_luci-i18n-upnp-zh-cn \
+  CONFIG_PACKAGE_kmod-nf-nathelper \
+  CONFIG_PACKAGE_kmod-nf-nathelper-extra
 do
   set_cfg "$k" y
 done
@@ -392,14 +403,15 @@ make defconfig >/dev/null
 # 再由 defconfig 沿 +kmod-pppoe -> +kmod-pppox -> kmod-ppp 拉齐依赖
 for k in \
   CONFIG_PACKAGE_ppp-mod-pppoe \
-  CONFIG_PACKAGE_luci-i18n-ddns-zh-cn
+  CONFIG_PACKAGE_luci-i18n-ddns-zh-cn \
+  CONFIG_PACKAGE_luci-i18n-upnp-zh-cn
 do
   set_cfg "$k" y
 done
 make defconfig >/dev/null
 
 # 只保留已选应用的简体中文语言包, 清理其余默认 i18n
-KEEP_I18N='base|firewall|zerotier|wol|arpbind|autoreboot|package-manager|ddns'
+KEEP_I18N='base|firewall|zerotier|wol|arpbind|autoreboot|package-manager|ddns|upnp'
 for line in $(grep -oE '^CONFIG_PACKAGE_luci-i18n-[a-z0-9-]+-zh-cn=y' .config); do
   key="${line%%=*}"
   if ! echo "${key}" | grep -Eq "luci-i18n-(${KEEP_I18N})-zh-cn"; then
@@ -415,13 +427,13 @@ sed -i 's/^CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=.*/CONFIG_TARGET_SQUASHFS_BLOCK_SIZ
 
 echo "    配置核对:"
 BADCORE=''
-for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_ppp CONFIG_PACKAGE_ppp-mod-pppoe CONFIG_PACKAGE_luci-proto-ppp CONFIG_PACKAGE_kmod-ppp CONFIG_PACKAGE_kmod-pppoe CONFIG_PACKAGE_kmod-pppox CONFIG_PACKAGE_ddns-scripts CONFIG_PACKAGE_ddns-scripts-services CONFIG_PACKAGE_luci-app-ddns CONFIG_PACKAGE_luci-i18n-ddns-zh-cn CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark CONFIG_PACKAGE_luci-theme-material CONFIG_PACKAGE_luci-app-package-manager CONFIG_PACKAGE_apk-mbedtls; do
+for k in CONFIG_TARGET_ramips_mt7620_DEVICE_phicomm_k2-v22.4 CONFIG_PACKAGE_zerotier CONFIG_PACKAGE_wireguard-tools CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_luci-proto-wireguard CONFIG_PACKAGE_ip-tiny CONFIG_PACKAGE_hostapd-basic-mbedtls CONFIG_PACKAGE_dnsmasq CONFIG_PACKAGE_uclient-fetch CONFIG_PACKAGE_kmod-nft-offload CONFIG_PACKAGE_kmod-nft-fullcone CONFIG_PACKAGE_ppp CONFIG_PACKAGE_ppp-mod-pppoe CONFIG_PACKAGE_luci-proto-ppp CONFIG_PACKAGE_kmod-ppp CONFIG_PACKAGE_kmod-pppoe CONFIG_PACKAGE_kmod-pppox CONFIG_PACKAGE_ddns-scripts CONFIG_PACKAGE_ddns-scripts-services CONFIG_PACKAGE_luci-app-ddns CONFIG_PACKAGE_luci-i18n-ddns-zh-cn CONFIG_PACKAGE_miniupnpd-nftables CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-i18n-upnp-zh-cn CONFIG_PACKAGE_kmod-nf-nathelper CONFIG_PACKAGE_kmod-nf-nathelper-extra CONFIG_PACKAGE_luci-app-autoreboot CONFIG_PACKAGE_coremark CONFIG_PACKAGE_luci-theme-material CONFIG_PACKAGE_luci-app-package-manager CONFIG_PACKAGE_apk-mbedtls; do
   grep -q "^${k}=y" .config && echo "      OK  ${k}=y" || { echo "      [!] ${k} 未生效" >&2; BADCORE="${BADCORE} ${k}"; }
 done
 # 必须裁掉的大户: openssl 系(单 libopenssl 就 ~1.5MB)、Lua 栈、filetransfer、沙箱组件
 # 任何一个仍在 config 里都说明依赖链没断干净(之前 procd-seccomp/luci-compat 就因此反复被拉回),
 # 直接中止, 不再白跑 45 分钟全量编译
-for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-upnp CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_luci-lua-runtime CONFIG_PACKAGE_luci-lib-nixio CONFIG_PACKAGE_ucode-mod-lua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail CONFIG_PACKAGE_libstdcpp CONFIG_KERNEL_KALLSYMS CONFIG_KERNEL_BPF_STREAM_PARSER CONFIG_KERNEL_MPTCP CONFIG_KERNEL_IPV6_MROUTE; do
+for k in CONFIG_PACKAGE_libopenssl CONFIG_PACKAGE_wget-ssl CONFIG_PACKAGE_apk-openssl CONFIG_PACKAGE_libustream-openssl CONFIG_PACKAGE_luci-lib-nixio_openssl CONFIG_PACKAGE_wpad-basic-mbedtls CONFIG_PACKAGE_hostapd-mini CONFIG_PACKAGE_block-mount CONFIG_PACKAGE_dnsmasq-full CONFIG_PACKAGE_ca-bundle CONFIG_PACKAGE_luci-app-ssr-plus CONFIG_PACKAGE_kmod-ipt-ipset CONFIG_PACKAGE_luci-app-filetransfer CONFIG_PACKAGE_luci-theme-bootstrap CONFIG_PACKAGE_luci-compat CONFIG_PACKAGE_liblua CONFIG_PACKAGE_luci-lua-runtime CONFIG_PACKAGE_luci-lib-nixio CONFIG_PACKAGE_ucode-mod-lua CONFIG_PACKAGE_procd-seccomp CONFIG_PACKAGE_procd-ujail CONFIG_PACKAGE_libstdcpp CONFIG_KERNEL_KALLSYMS CONFIG_KERNEL_BPF_STREAM_PARSER CONFIG_KERNEL_MPTCP CONFIG_KERNEL_IPV6_MROUTE; do
   grep -q "^# ${k} is not set" .config && echo "      OFF ${k}" || { echo "      [!] ${k} 仍在配置中" >&2; BADCORE="${BADCORE} ${k}"; }
 done
 # DDNS 走 uclient-fetch + libustream-mbedtls，不引入 curl/libcurl（否则多 200KB+）
@@ -430,6 +442,14 @@ if grep -q '^CONFIG_PACKAGE_curl=y' .config; then
 else
   echo "      OFF CONFIG_PACKAGE_curl"
 fi
+# UPnP 只允许 nftables 版，iptables 变体被拉入说明依赖链走错了
+for k in CONFIG_PACKAGE_miniupnpd-iptables CONFIG_PACKAGE_iptables; do
+  if grep -q "^${k}=y" .config; then
+    echo "      [!] ${k} 被意外拉入" >&2; BADCORE="${BADCORE} ${k}"
+  else
+    echo "      OFF ${k}"
+  fi
+done
 # 冷启动修复相关改动自检: 任何一项没落到源码里都会让 zstd/裁剪失效, 直接中止
 grep -q '^CONFIG_SQUASHFS_ZSTD=y' target/linux/generic/config-6.18 && echo "      OK  SQUASHFS_ZSTD=y (kernel)" || { echo "      [!] kernel config-6.18 未启用 SQUASHFS_ZSTD" >&2; BADCORE="${BADCORE} SQUASHFS_ZSTD"; }
 grep -q '^# CONFIG_SQUASHFS_XZ is not set' target/linux/generic/config-6.18 && echo "      OK  SQUASHFS_XZ off" || { echo "      [!] SQUASHFS_XZ 未关闭" >&2; BADCORE="${BADCORE} SQUASHFS_XZ"; }

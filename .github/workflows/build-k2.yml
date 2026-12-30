@@ -288,7 +288,7 @@ jobs:
           - squashfs 使用 zstd -19：冷启动 hostapd 监管域 COUNTRY_UPDATE 由 60~120s 降至数秒，避免 netifd 30s ubus 超时
           - 内核裁剪（关闭 BPF/legacy iptables/kallsyms/MPTCP/IPv6 mroute 等）+ zerotier 静态链接 libstdc++（省 2.1MB libstdc++.so），为 rootfs 腾出空间
           - netifd 调 hostapd config_add 超时加长到 60s 作兜底
-          - 保留 ZeroTier 1.16.2 + WireGuard + ip-tiny；PPPoE（ppp + ppp-mod-pppoe + luci-proto-ppp）；DDNS（ddns-scripts + luci-app-ddns，HTTPS 走 uclient-fetch，服务里 cacert 填 IGNORE 或安装 ca-bundle）
+          - 保留 ZeroTier 1.16.2 + WireGuard + ip-tiny；基础路由功能尽量完整：PPPoE（ppp + ppp-mod-pppoe + luci-proto-ppp）；DDNS（ddns-scripts + luci-app-ddns，HTTPS 走 uclient-fetch，服务里 cacert 填 IGNORE 或安装 ca-bundle）；UPnP IGD（miniupnpd-nftables + luci-app-upnp）；NAT helper（kmod-nf-nathelper / kmod-nf-nathelper-extra，FTP/SIP/H.323/IRC 等穿透 NAT）
           - hostapd-basic-mbedtls（WPA2-PSK / WPA3-SAE sae-mixed / 11r / 11w / OWE）；主题 luci-theme-material；裁 procd-ujail / procd-seccomp 沙箱组件与 luci-app-filetransfer
 
           **自动触发**：上游 OpenWrt 版本号或 ramips 内核小版本变化时自动编译并发布（日常提交不触发）；超出分区大小限制直接构建失败、不发布。
